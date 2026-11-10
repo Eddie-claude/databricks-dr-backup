@@ -36,8 +36,11 @@ class DF:
 
 
 class FakeSpark:
-    def __init__(self, handler, files):
+    def __init__(self, handler, files, max_task_bytes=None):
+        # max_task_bytes : comme spark.rpc.message.maxSize, une écriture de données locales dont le
+        # contenu binaire dépasse ce plafond échoue (cas datalab : lot de 645 Mo pour 256 Mo permis)
         self.handler, self.files, self.queries = handler, files, []
+        self.max_task_bytes = max_task_bytes
         spark = self
 
         class _Reader:
@@ -62,7 +65,12 @@ class FakeSpark:
                 spark.files[f"{path}/part-0000.txt"] = chr(10).join(r[0] for r in rows)
 
             def parquet(self, path):
+                size = sum(len(x) for r in rows for x in r if isinstance(x, (bytes, bytearray)))
+                if spark.max_task_bytes and size > spark.max_task_bytes:
+                    raise RuntimeError(f"SparkException: Serialized task was {size} bytes, which exceeds "
+                                       f"max allowed: spark.rpc.message.maxSize ({spark.max_task_bytes} bytes)")
                 spark.files.setdefault(f"{path}/rows", []).extend(rows)
+                spark.files.setdefault(f"{path}/writes", []).append(size)
 
         class _Frame:
             write = _Writer()

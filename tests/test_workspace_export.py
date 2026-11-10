@@ -185,3 +185,41 @@ def test_job_reset_keeps_the_existing_job_id():
 def test_pipeline_edit_targets_the_existing_pipeline():
     spec = {"id": "ancien", "pipeline_id": "ancien", "name": "p", "catalog": "c"}
     assert pipeline_edit_payload("actuel", spec) == {"id": "actuel", "name": "p", "catalog": "c"}
+
+
+# ── Écriture des objets exportés par lots bornés en octets ───────────────
+
+from lib.workspace_export import export_error, split_by_bytes
+
+
+def test_rows_are_split_so_that_no_write_exceeds_the_byte_budget():
+    # Cas datalab : 500 objets d'un lot pesaient 645 Mo, au-delà de spark.rpc.message.maxSize
+    # (256 Mo) — l'écriture Spark du lot échouait et faisait tomber tout 05_workspace_config
+    rows = [("a", 40), ("b", 40), ("c", 40), ("d", 10)]
+    groups = split_by_bytes(rows, size=lambda r: r[1], max_bytes=100)
+    assert groups == [[("a", 40), ("b", 40)], [("c", 40), ("d", 10)]]
+    assert all(sum(r[1] for r in g) <= 100 for g in groups)
+
+
+def test_an_object_larger_than_the_budget_is_written_alone():
+    rows = [("small", 10), ("huge", 300), ("small2", 10)]
+    assert split_by_bytes(rows, size=lambda r: r[1], max_bytes=100) == [
+        [("small", 10)], [("huge", 300)], [("small2", 10)]]
+
+
+def test_no_rows_gives_no_group():
+    assert split_by_bytes([], size=len, max_bytes=100) == []
+
+
+# ── Message d'échec d'export ─────────────────────────────────────────────
+
+def test_export_error_keeps_the_api_reason():
+    # Le seul « HTTP 400 » ne disait pas pourquoi l'objet n'était pas exporté
+    body = '{"error_code":"MAX_NOTEBOOK_SIZE_EXCEEDED","message":"File size exceeds the limit"}'
+    assert export_error("/Users/x/big.csv", 400, body) == \
+        "/Users/x/big.csv: HTTP 400 MAX_NOTEBOOK_SIZE_EXCEEDED — File size exceeds the limit"
+
+
+def test_export_error_with_a_non_json_body_is_truncated():
+    msg = export_error("/p", 502, "<html>" + "x" * 1000)
+    assert msg.startswith("/p: HTTP 502 — <html>") and len(msg) < 300

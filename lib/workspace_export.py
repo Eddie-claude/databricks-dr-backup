@@ -136,3 +136,33 @@ def pipeline_edit_payload(pipeline_id: str, spec: dict) -> dict:
     """Corps de PUT /api/2.0/pipelines/{id} : met à jour le pipeline existant sans le supprimer
     (supprimer un pipeline supprime les tables qu'il gère)."""
     return {**pipeline_create_payload(spec), "id": pipeline_id}
+
+
+def split_by_bytes(rows: list, size, max_bytes: int) -> list:
+    """Découpe rows en groupes d'au plus max_bytes (size(row) = octets de la ligne), dans l'ordre.
+    Une écriture Spark de données locales embarque le lot entier dans une seule tâche, plafonnée par
+    spark.rpc.message.maxSize (256 Mo) : 500 objets pouvaient dépasser 600 Mo. Une ligne plus grosse
+    que le budget forme un groupe à elle seule (l'API d'export plafonne déjà chaque objet à 50 Mo)."""
+    groups, current, current_bytes = [], [], 0
+    for row in rows:
+        n = size(row)
+        if current and current_bytes + n > max_bytes:
+            groups.append(current)
+            current, current_bytes = [], 0
+        current.append(row)
+        current_bytes += n
+    if current:
+        groups.append(current)
+    return groups
+
+
+def export_error(path: str, status: int, body: str) -> str:
+    """Message d'échec d'un export workspace : le code et le message de l'API, pas le seul statut HTTP
+    (« HTTP 400 » ne disait pas, par exemple, que l'objet dépassait la taille exportable)."""
+    import json
+    try:
+        d = json.loads(body)
+        reason = " — ".join(x for x in (d.get("error_code"), d.get("message")) if x)
+        return f"{path}: HTTP {status} {reason}".rstrip()
+    except (ValueError, AttributeError):
+        return f"{path}: HTTP {status} — {' '.join(str(body).split())[:200]}"

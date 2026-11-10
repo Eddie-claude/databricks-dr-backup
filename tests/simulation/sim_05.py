@@ -1,5 +1,7 @@
 """Simulation de bout en bout de 05_workspace_config : .db_internal / .ide exclus, repos paginés,
-avertissements explicites quand le compte n'est pas admin du workspace (cas client datalab)."""
+avertissements explicites quand le compte n'est pas admin du workspace (cas client datalab) ;
+écriture des objets par lots bornés en octets, un échec d'écriture n'empêche plus l'export des jobs
+et des pipelines (cas datalab : lot de 645 Mo au-delà de spark.rpc.message.maxSize)."""
 import base64
 import contextlib
 import io
@@ -20,8 +22,8 @@ TREE = {"/": [("/Users", "DIRECTORY"), ("/Shared", "DIRECTORY"), ("/Repos", "DIR
         "/Shared": [("/Shared/f.sh", "FILE")]}
 
 
-def run(admin: bool):
-    listed = []
+def run(admin: bool, tree=None, contents=None, max_task_bytes=None, write_max_bytes=None):
+    listed, tree, contents = [], tree or TREE, contents or {}
 
     def api(path, params):
         if path == "/api/2.0/preview/scim/v2/Me":
@@ -29,9 +31,12 @@ def run(admin: bool):
         if path == "/api/2.0/workspace/list":
             listed.append(params["path"])
             return 200, {"objects": [{"path": p, "object_type": t, "object_id": i}
-                                     for i, (p, t) in enumerate(TREE.get(params["path"], []))]}
+                                     for i, (p, t) in enumerate(tree.get(params["path"], []))]}
         if path == "/api/2.0/workspace/export":
-            return 200, {"content": base64.b64encode(b"print(1)").decode(), "file_type": "py"}
+            c = contents.get(params["path"], b"print(1)")
+            if isinstance(c, tuple):                                  # (statut, corps d'erreur)
+                return c
+            return 200, {"content": base64.b64encode(c).decode(), "file_type": "py"}
         if path.startswith("/api/2.0/permissions/"):
             if ".db_internal" in path:
                 return 403, {"error_code": "PERMISSION_DENIED"}
@@ -54,15 +59,20 @@ def run(admin: bool):
 
     files, widgets = {}, {"backup_root": ROOT, "backup_date": "2026-11-03",
                           "lib_path": os.path.join(HERE, "../../lib")}
-    spark = FakeSpark(lambda q: [], files)
+    spark = FakeSpark(lambda q: [], files, max_task_bytes=max_task_bytes)
     g, out, req = install(spark, api, files, widgets)
     src = open(os.path.join(HERE, "../../notebooks/05_workspace_config.py"), encoding="utf-8").read()
+    if write_max_bytes:                       # budget d'écriture réduit à l'échelle de la simulation
+        assert "WRITE_MAX_BYTES = 64 * 1024 * 1024" in src
+        src = src.replace("WRITE_MAX_BYTES = 64 * 1024 * 1024", f"WRITE_MAX_BYTES = {write_max_bytes}")
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         try:
             exec(compile(src, "05_workspace_config", "exec"), g)
         except SystemExit as ex:
             summary = json.loads(str(ex))
+        except RuntimeError as ex:            # 05 échoue en fin de notebook si des objets manquent
+            summary = json.loads(str(ex).split("incomplet : ", 1)[1])
     return summary, buf.getvalue(), listed, files
 
 
@@ -81,3 +91,23 @@ manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
 assert manifest["exclude_names"] == [".db_internal", ".ide"]
 assert {o["path"] for o in manifest["objects"]} == {"/Users/favrel@gm.ch/nb", "/Shared/f.sh"}
 print("[SIM OK] 05 admin : repos paginés (2), job et pipeline exportés, manifest sans dossiers techniques")
+
+# Cas datalab : contenus volumineux. Plafond d'une écriture (rpc) : 100 octets ; budget d'un lot : 100.
+BIG_TREE = {"/": [("/Shared", "DIRECTORY")],
+            "/Shared": [(f"/Shared/f{i}.csv", "FILE") for i in range(5)]
+                       + [("/Shared/huge.bin", "FILE"), ("/Shared/d_societe", "NOTEBOOK")]}
+contents = {f"/Shared/f{i}.csv": b"x" * 40 for i in range(5)}
+contents["/Shared/huge.bin"] = b"y" * 150                       # seul, dépasse encore le plafond
+contents["/Shared/d_societe"] = (400, {"error_code": "INVALID_PARAMETER_VALUE", "message": "cause précise"})
+summary, log, listed, files = run(admin=True, tree=BIG_TREE, contents=contents,
+                                  max_task_bytes=100, write_max_bytes=100)
+writes = files[f"{ROOT}/2026-11-03/workspace/objects/writes"]
+assert writes == [80, 80, 40], writes                           # lots ≤ 100 octets, dans l'ordre
+assert summary["files_ok"] == 5 and summary["notebooks_error"] == 2, summary
+assert "INVALID_PARAMETER_VALUE — cause précise" in log         # raison de l'API, pas le seul « HTTP 400 »
+assert "/Shared/huge.bin" in log and "spark.rpc.message.maxSize" in log
+assert summary["jobs_ok"] == 1 and summary["pipelines_ok"] == 1, summary   # 5.4 et 5.5 ont tourné
+assert f"{ROOT}/2026-11-03/jobs/jobs_all.json" in files
+manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
+assert {o["path"] for o in manifest["objects"]} == {f"/Shared/f{i}.csv" for i in range(5)}
+print("[SIM OK] 05 gros contenus : lots ≤ budget, objet trop gros compté en erreur, jobs et pipelines exportés")

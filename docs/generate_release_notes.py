@@ -115,6 +115,10 @@ add_table(
          "Repère les tables réécrites entièrement chaque jour (§2.28)"],
         ["Les étapes report et retention apparaissent dans le rapport du daily, « en cours » / « à venir »",
          "Leur statut final est dans latest.json (§2.29)"],
+        ["Une ligne « volume(s) technique(s) <uuid>_checkpoints exclu(s) » dans 01_uc_metadata et 14_volume_files",
+         "Volumes d'état de streaming exclus du backup, « Exclu » dans le rapport de couverture (§2.32)"],
+        ["Les messages « Export échoué » de 05_workspace_config indiquent la raison donnée par l'API",
+         "Plus seulement « HTTP 400 » (§2.31)"],
         ["Le rapport de couverture passe en vert les vues, volumes, fonctions, jobs, pipelines présents dans le backup",
          "Le contenu du dernier backup prime sur le calcul des droits pour tous les objets (§2.23)"],
     ],
@@ -519,6 +523,29 @@ doc.add_paragraph(
     "aussi les tables du catalog system, qui porte ses propres masques (system.access.audit, "
     "system.query.history) : il signalait des tables non sauvegardées alors que toutes les tables du périmètre "
     "l'étaient. Il ne compte plus que les tables des catalogs du périmètre, comme le reste du rapport."
+)
+
+add_heading(doc, "2.31 Export du workspace interrompu par un lot trop volumineux", 2)
+
+doc.add_paragraph(
+    "05_workspace_config écrivait le contenu des objets du workspace par lots de 500, quelle que soit leur "
+    "taille. En datalab (61 337 objets), un lot pesait 645 Mo, au-delà du plafond d'une tâche Spark "
+    "(spark.rpc.message.maxSize, 256 Mo) : l'écriture échouait et arrêtait le notebook. Les jobs et les "
+    "pipelines, exportés ensuite, manquaient aussi au backup ; l'orchestrateur signalait alors "
+    "« Impossible de charger jobs.json ». Les écritures sont désormais limitées à 64 Mo ; un échec "
+    "d'écriture ne compte en erreur que les objets concernés, et l'export des jobs et des pipelines a "
+    "toujours lieu. Un export refusé par l'API affiche désormais son code et son message, et non plus "
+    "le seul statut HTTP : par exemple « File size … exceeded max size (52428800 bytes) » pour un fichier "
+    "de plus de 50 Mo, que l'API d'export du workspace refuse."
+)
+
+add_heading(doc, "2.32 Volumes techniques <uuid>_checkpoints exclus", 2)
+
+doc.add_paragraph(
+    "Des volumes nommés <uuid>_checkpoints (état de streaming d'un traitement) provoquaient un "
+    "PERMISSION_DENIED à l'export de leurs droits. Sans valeur de restauration (un flux redémarré "
+    "reconstruit son état), ils sont exclus du backup : ni définition, ni droits (01_uc_metadata), ni "
+    "fichiers (14_volume_files). Le rapport de couverture les classe « Exclu »."
 )
 
 doc.add_page_break()

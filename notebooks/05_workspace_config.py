@@ -78,7 +78,7 @@ headers = {"Authorization": f"Bearer {token}"}
 
 import sys
 sys.path.insert(0, dbutils.widgets.get("lib_path"))
-from workspace_export import call_with_retry, list_all_jobs
+from workspace_export import call_with_retry, export_error, list_all_jobs, split_by_bytes
 
 # >>> REGLES WORKSPACE
 def is_excluded(path: str, exclude_paths: list, exclude_names: set) -> bool:
@@ -227,7 +227,12 @@ nb_ok    = 0
 nb_error = 0
 files_ok = 0
 EXPORT_TYPES = {"NOTEBOOK", "FILE", "DASHBOARD"}
-BATCH_SIZE   = 500   # objets par écriture : borne la mémoire du driver
+BATCH_SIZE   = 500   # objets exportés par vague : borne la mémoire du driver
+# Octets par écriture parquet : une écriture de données locales tient dans une seule tâche Spark,
+# plafonnée par spark.rpc.message.maxSize (256 Mo par défaut). En datalab, 500 objets pesaient
+# 645 Mo : l'écriture échouait et faisait tomber tout le notebook, jobs et pipelines compris.
+# L'API d'export refuse tout objet de plus de 50 Mo : un lot reste donc sous ~114 Mo.
+WRITE_MAX_BYTES = 64 * 1024 * 1024
 objects_path = f"{output_base}/workspace/objects"
 OBJECT_SCHEMA = StructType([
     StructField("path", StringType()), StructField("object_type", StringType()),
@@ -241,7 +246,7 @@ def export_object(obj: dict):
     try:
         r = _get(f"{host}/api/2.0/workspace/export", params={"path": path, "format": "AUTO"}, timeout=60)
         if not r.ok:
-            return None, f"{path}: HTTP {r.status_code}"
+            return None, export_error(path, r.status_code, r.text)
         d = r.json()
         content = base64.b64decode(d.get("content", ""))
         return (path, obj.get("object_type"), obj.get("language"), d.get("file_type") or "",
@@ -264,15 +269,23 @@ if export_notebooks:
             if err:
                 nb_error += 1
                 print(f"  [WARN] Export échoué {err}")
-        if rows:
-            spark.createDataFrame(rows, OBJECT_SCHEMA).coalesce(1).write.mode("append").parquet(objects_path)
-        for row in rows:
-            manifest_entries.append({"path": row[0], "object_type": row[1], "language": row[2],
-                                     "file_type": row[3], "size": row[4]})
-            if row[1] == "NOTEBOOK":
-                nb_ok += 1
-            else:
-                files_ok += 1
+        for group in split_by_bytes(rows, size=lambda row: row[4], max_bytes=WRITE_MAX_BYTES):
+            try:
+                spark.createDataFrame(group, OBJECT_SCHEMA).coalesce(1).write.mode("append").parquet(objects_path)
+            except Exception as e:
+                # Échec d'écriture (ne devrait plus arriver, l'API plafonnant chaque objet à 50 Mo) :
+                # compté en erreur, les autres objets, jobs et pipelines restent sauvegardés
+                for row in group:
+                    nb_error += 1
+                    print(f"  [WARN] Écriture échouée {row[0]} ({row[4] / 1024**2:.0f} Mo) : {_short(e)}")
+                continue
+            for row in group:
+                manifest_entries.append({"path": row[0], "object_type": row[1], "language": row[2],
+                                         "file_type": row[3], "size": row[4]})
+                if row[1] == "NOTEBOOK":
+                    nb_ok += 1
+                else:
+                    files_ok += 1
         print(f"  … {min(start + BATCH_SIZE, len(to_export))}/{len(to_export)}")
 
     _uc_put(f"{output_base}/workspace/manifest.json", json.dumps({

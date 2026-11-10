@@ -1,4 +1,5 @@
-"""Simulation de bout en bout de 01_uc_metadata : index AI Search (FOREIGN) sauté, compteur tables / vues."""
+"""Simulation de bout en bout de 01_uc_metadata : index AI Search (FOREIGN) sauté, compteur tables / vues,
+volume technique <uuid>_checkpoints exclu (cas datalab : PERMISSION_DENIED à l'export de ses droits)."""
 import json
 import os
 import sys
@@ -9,6 +10,7 @@ sys.path.insert(0, os.path.join(HERE, "../../lib"))
 from fakes import FakeSpark, Row, install
 
 ROOT = "abfss://c@s.dfs.core.windows.net/backup"
+TECH_VOLUME = "41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints"
 TYPES = {"edp": {"t1": "MANAGED", "t2": "EXTERNAL", "v1": "VIEW", "mv": "METRIC_VIEW"},
          "default": {"knowledge_base": "FOREIGN", "t3": "MANAGED"}}
 
@@ -34,7 +36,12 @@ def sql(q):
         return [{"createtab_stmt": f"CREATE {kind} x.{name} AS SELECT 1"}]
     if q.startswith("DESCRIBE TABLE EXTENDED"):
         return [{"json": json.dumps({"view_text": "version: 0.1"})}]
-    return []                                            # volumes, fonctions, grants : rien
+    if "information_schema.volumes" in q:
+        return [{"volume_catalog": "lab", "volume_schema": "tec", "volume_name": n, "volume_type": "MANAGED"}
+                for n in ("raw_files", TECH_VOLUME)]
+    if q.startswith("SHOW GRANTS ON VOLUME") and TECH_VOLUME in q:
+        raise RuntimeError("PERMISSION_DENIED: Principal 'DR Backup' does not have READ VOLUME on Volume")
+    return []                                            # fonctions, autres grants : rien
 
 
 def api(path, params):
@@ -60,6 +67,12 @@ ddl = files[f"{ROOT}/2026-11-03/uc_metadata/03_tables.sql"]
 assert "knowledge_base" not in ddl and "`lab`.`edp`.`mv`" in ddl and "`lab`.`edp`.`v1`" in ddl
 assert not any("SHOW CREATE TABLE `lab`.`default`.`knowledge_base`" in q for q in spark.queries)
 print("[SIM OK] 01 : FOREIGN sauté sans SHOW CREATE TABLE, 3 tables + 2 vues, metric view reconstruite")
+
+volumes_sql = files[f"{ROOT}/2026-11-03/uc_metadata/05_volumes.sql"]
+assert "`raw_files`" in volumes_sql and TECH_VOLUME not in volumes_sql, volumes_sql
+assert not any(q.startswith("SHOW GRANTS ON VOLUME") and TECH_VOLUME in q for q in spark.queries)
+assert result["volume_count"] == 1 and result["technical_volumes_skipped"] == [f"lab.tec.{TECH_VOLUME}"], result
+print("[SIM OK] 01 : volume technique <uuid>_checkpoints exclu (DDL et droits), volume ordinaire exporté")
 
 # Bout en bout : ce que 01 écrit, diag_03 le relit (même nom qualifié)
 cov_src = open(os.path.join(HERE, "../../notebooks/diag_03_backup_coverage.py"), encoding="utf-8").read()

@@ -342,6 +342,15 @@ def backup_presence(present, created, backup_at) -> str:
     return "new" if created and backup_at and created >= backup_at else "absent"
 
 
+# Volumes techniques « <uuid>_checkpoints » (état de streaming) : exclus du backup par conception,
+# même règle que lib/uc_ddl.is_technical_volume (ce notebook est autonome, sans lib/)
+_TECHNICAL_VOLUME = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_checkpoints$", re.I)
+
+
+def is_technical_volume(name: str) -> bool:
+    return bool(_TECHNICAL_VOLUME.match(name or ""))
+
+
 def verdict(def_cov: str, data_cov: str, excluded: bool = False, accessible=None, last_status=None,
             iac: bool = False, def_status=None) -> str:
     if excluded:
@@ -685,7 +694,7 @@ rows = []
 
 def add(domain, kind, name, sub="", fmt="", catalog="", owner="", created_by="", accessible=None, protected=False,
         last_status=None, created=None, present=None, note="", def_cov=None, data_cov=None, iac_force=None,
-        explanation=None):
+        explanation=None, excluded=False):
     d, data, default_explanation = coverage(kind, sub, fmt, backup_version, protected=protected)
     d, data = def_cov or d, data_cov or data
     explanation = explanation or default_explanation
@@ -700,7 +709,7 @@ def add(domain, kind, name, sub="", fmt="", catalog="", owner="", created_by="",
     if clonable and last_status is None and last_status_by_table:
         last_status = "new" if created and last_backup_at and created >= last_backup_at else "absent"
     def_status = backup_presence(present, created, last_backup_at)
-    v = verdict(d, data, excluded=(catalog or "").lower() in excluded_catalogs,
+    v = verdict(d, data, excluded=excluded or (catalog or "").lower() in excluded_catalogs,
                 accessible=accessible, last_status=last_status, iac=bool(iac), def_status=def_status)
     if last_status:
         last_label = {"new": "nouvelle"}.get(last_status, last_status)
@@ -750,7 +759,10 @@ for v in volumes:
         sub=v["volume_type"], catalog=v["volume_catalog"], owner=v["volume_owner"], created_by=v["created_by"],
         accessible=access("VOLUME", v["volume_catalog"], v["volume_schema"], v["volume_name"], v["volume_owner"]),
         present=_present("VOLUME", f"{v['volume_catalog']}.{v['volume_schema']}.{v['volume_name']}"),
-        created=v.get("created"))
+        created=v.get("created"), excluded=is_technical_volume(v["volume_name"]),
+        explanation=("Volume technique (<uuid>_checkpoints, état de streaming) : exclu du backup par "
+                     "conception, le traitement reconstruit son état au redémarrage")
+                    if is_technical_volume(v["volume_name"]) else None)
 
 for f in functions:
     add("Metastore", "FUNCTION", f"{f['routine_catalog']}.{f['routine_schema']}.{f['routine_name']}",
@@ -1014,7 +1026,7 @@ legend_rows = "".join(f"<tr><td>{v[0]} <b>{e(v[1])}</b></td><td>{e(t)}</td></tr>
     (VERDICTS["ECHEC"], "Prévu par le script mais en erreur lors du dernier backup."),
     (VERDICTS["ABSENT"], "Table connue avant le dernier backup mais non copiée, sans cause visible dans les droits."),
     (VERDICTS["NON_COUVERT"], "Aucun moyen de restauration identifié."),
-    (VERDICTS["EXCLU"], "Catalog exclu volontairement du périmètre."),
+    (VERDICTS["EXCLU"], "Exclu du périmètre : catalog exclu volontairement, ou volume technique de checkpoints."),
 ])
 
 kpis = "".join(f'<div class=kpi style="border-left:4px solid {VERDICTS[k][2]}"><b>{totals[k]}</b>'

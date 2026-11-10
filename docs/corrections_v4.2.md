@@ -77,6 +77,11 @@ KeyIT dev (run en succès, rapport HTML + Excel écrit).
   « à venir » ; statut final dans `latest.json`.
 - **Tables protégées du rapport de couverture** (§ 2.30) : seules celles du périmètre sont comptées (le
   catalog `system` porte ses propres masques et déclenchait une fausse alerte).
+- **Export du workspace interrompu** (§ 2.31) : écritures limitées à 64 Mo, un échec d'écriture ne compte
+  en erreur que les objets concernés (jobs et pipelines toujours exportés), raison de l'API affichée
+  pour un export refusé (fichier de plus de 50 Mo : refusé par l'API d'export). Validé sur KeyIT dev.
+- **Volumes techniques `<uuid>_checkpoints`** (§ 2.32) : exclus du backup (définition, droits, fichiers),
+  « Exclu » dans le rapport de couverture.
 
 ## Contrôle des tables protégées (`diag_04_protected_tables`)
 

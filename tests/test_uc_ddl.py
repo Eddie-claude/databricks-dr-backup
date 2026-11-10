@@ -1,4 +1,5 @@
 # tests/test_uc_ddl.py
+import pytest
 from lib.uc_ddl import build_function_ddl, build_volume_ddl, split_sql_statements
 
 
@@ -306,3 +307,20 @@ def test_same_definition_modulo_spacing_is_identical():
 def test_changed_definition_is_reported_as_different():
     # IF NOT EXISTS laisse l'objet existant tel quel : la différence avec le backup doit se voir
     assert ddl_state(_BACKUP, "CREATE VOLUME IF NOT EXISTS `c`.`s`.`docs`\n  COMMENT 'Modifié'") == "different"
+
+
+# ── Volumes techniques ───────────────────────────────────────────────────
+
+from lib.uc_ddl import is_technical_volume
+
+
+def test_uuid_checkpoints_volume_is_technical():
+    # Cas datalab : data_platform.tec.41de57a5-…_checkpoints, illisible par le compte de backup
+    assert is_technical_volume("41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints")
+    assert is_technical_volume("41DE57A5-2223-4864-9AB2-7D493AAD3493_checkpoints")
+
+
+@pytest.mark.parametrize("name", ["checkpoints", "my_checkpoints", "41de57a5-2223-4864-9ab2-7d493aad3493",
+                                  "41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints_old", "raw_files"])
+def test_ordinary_volumes_are_not_technical(name):
+    assert not is_technical_volume(name)

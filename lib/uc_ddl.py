@@ -77,6 +77,16 @@ def qualify_create_name(ddl: str, catalog: str, schema: str, name: str) -> str:
 
 # ── Volumes ──────────────────────────────────────────────────────────────
 
+# Volumes techniques « <uuid>_checkpoints » (état de streaming d'un traitement) : sans valeur de
+# restauration — un flux redémarré reconstruit son état — et souvent illisibles par le compte de backup
+# (PERMISSION_DENIED à l'export des droits). Exclus du backup ; diag_03 applique la même règle.
+_TECHNICAL_VOLUME = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_checkpoints$", re.I)
+
+
+def is_technical_volume(name: str) -> bool:
+    return bool(_TECHNICAL_VOLUME.match(name or ""))
+
+
 def build_volume_ddl(volume: dict) -> str:
     """volume = ligne de <catalog>.information_schema.volumes."""
     fqn = _fqn(volume["volume_catalog"], volume["volume_schema"], volume["volume_name"])

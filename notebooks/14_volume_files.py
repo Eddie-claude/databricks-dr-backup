@@ -49,6 +49,7 @@ assert backup_root.startswith("abfss://"), "backup_root doit commencer par abfss
 
 sys.path.insert(0, dbutils.widgets.get("lib_path"))
 from volume_backup import backup_file_path, plan_copy, safe_rel_path, select_kept_dates
+from uc_ddl import is_technical_volume
 
 INDEX = f"{backup_root}/volumes/_index"
 FILES = f"{backup_root}/volumes/files"
@@ -83,7 +84,11 @@ volumes = [(r.volume_catalog, r.volume_schema, r.volume_name) for r in spark.sql
     SELECT volume_catalog, volume_schema, volume_name FROM system.information_schema.volumes
     WHERE volume_type = 'MANAGED' AND volume_schema <> 'information_schema'
     ORDER BY 1, 2, 3""").collect() if r.volume_catalog in catalogs]
-print(f"[OK] {len(volumes)} volume(s) managé(s) à sauvegarder")
+# Volumes techniques <uuid>_checkpoints exclus, comme dans 01_uc_metadata (état de streaming)
+technical = [v for v in volumes if is_technical_volume(v[2])]
+volumes = [v for v in volumes if not is_technical_volume(v[2])]
+print(f"[OK] {len(volumes)} volume(s) managé(s) à sauvegarder"
+      + (f" ; {len(technical)} volume(s) technique(s) <uuid>_checkpoints exclu(s)" if technical else ""))
 
 # COMMAND ----------
 # MAGIC %md ## 2 — Listing, plan de copie, copie, index

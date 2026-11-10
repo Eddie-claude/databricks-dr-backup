@@ -10,6 +10,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(__file__))
 from fakes import FakeSpark, install
 
+TECH_VOLUME = "41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints"
 ROOT = "abfss://c@s.dfs.core.windows.net/backup"
 D = "2026-11-02"
 OLD = datetime(2026, 1, 1)
@@ -54,8 +55,8 @@ def sql(q):
     if ".tables" in q:
         return TABLES
     if ".volumes" in q:
-        return [{"volume_catalog": "lab", "volume_schema": "edp", "volume_name": "vol", "volume_type": "MANAGED",
-                 "volume_owner": "x", "created_by": "x", "created": OLD}]
+        return [{"volume_catalog": "lab", "volume_schema": "edp", "volume_name": n, "volume_type": "MANAGED",
+                 "volume_owner": "x", "created_by": "x", "created": OLD} for n in ("vol", TECH_VOLUME)]
     if ".routines" in q:
         return [{"routine_catalog": "lab", "routine_schema": "edp", "routine_name": "f", "routine_owner": "x",
                  "created": OLD, "created_by": "x"}]
@@ -104,6 +105,7 @@ expected = {
     "lab.edp.newt": "INACCESSIBLE",           # créée après le backup, mais aucun droit visible
     "lab.edp.missing": "INACCESSIBLE",        # absente, et aucun droit visible : cause probable = droits
     "lab.edp.vol": "OK", "lab.edp.f": "INACCESSIBLE",   # fonction absente de 06 (vide), sans droits
+    f"lab.edp.{TECH_VOLUME}": "EXCLU",       # volume technique <uuid>_checkpoints, exclu par conception
     "job_sauvegarde": "OK", "job_invisible_au_sp": "ABSENT",
     "etl": "ABSENT",                          # pipeline invisible au SP (cas client)
     "/Users/a": "OK", "/Users/b": "ABSENT", "/Repos": "AUTRE", "/Shared": "OK",

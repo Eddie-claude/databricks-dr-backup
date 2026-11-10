@@ -57,7 +57,7 @@ sys.path.insert(0, lib_path)
 # seul l'export volumes/fonctions est alors sauté (signalé dans le résultat).
 try:
     from uc_ddl import (build_catalog_ddl, build_function_ddl, build_metric_view_ddl, build_volume_ddl,
-                        qualify_create_name)
+                        is_technical_volume, qualify_create_name)
     uc_objects_error = None
 except ImportError as e:
     uc_objects_error = f"lib/uc_ddl.py introuvable dans {lib_path} : {e}"
@@ -257,7 +257,7 @@ print(f"[03_tables] {len(table_ddls)} définitions exportées : {len(table_names
 def _rows(sql: str) -> list:
     return [r.asDict() for r in spark.sql(sql).collect()]
 
-volume_ddls, volume_fqns = [], []
+volume_ddls, volume_fqns, technical_volumes = [], [], []
 function_ddls, function_fqns = [], []
 
 for catalog in (catalogs if uc_objects_error is None else []):
@@ -268,6 +268,11 @@ for catalog in (catalogs if uc_objects_error is None else []):
             WHERE volume_schema NOT IN ({excluded})
             ORDER BY volume_schema, volume_name
         """):
+            # Volume technique <uuid>_checkpoints : état de streaming sans valeur de restauration,
+            # souvent illisible par le compte de backup (PERMISSION_DENIED sur ses droits)
+            if is_technical_volume(v["volume_name"]):
+                technical_volumes.append(f"{catalog}.{v['volume_schema']}.{v['volume_name']}")
+                continue
             volume_ddls.append(build_volume_ddl(v) + ";")
             volume_fqns.append(f"`{catalog}`.`{v['volume_schema']}`.`{v['volume_name']}`")
     except Exception as e:
@@ -301,7 +306,8 @@ for catalog in (catalogs if uc_objects_error is None else []):
 # laisserait croire au restore qu'il n'y avait aucun volume ni fonction.
 if uc_objects_error is None:
     _uc_put(f"{output_path}/05_volumes.sql", "\n\n".join(volume_ddls))
-    print(f"[05_volumes] {len(volume_ddls)} volumes exportés")
+    print(f"[05_volumes] {len(volume_ddls)} volumes exportés"
+          + (f" ; {len(technical_volumes)} volume(s) technique(s) <uuid>_checkpoints exclu(s)" if technical_volumes else ""))
 
     _uc_put(f"{output_path}/06_functions.sql", "\n\n".join(function_ddls))
     print(f"[06_functions] {len(function_ddls)} fonctions exportées")
@@ -379,6 +385,7 @@ result = {
     "untyped_schemas": untyped_schemas,
     "grant_count": len(grant_statements),
     "volume_count": len(volume_ddls),
+    "technical_volumes_skipped": technical_volumes,
     "function_count": len(function_ddls),
     "uc_objects_error": uc_objects_error,
 }

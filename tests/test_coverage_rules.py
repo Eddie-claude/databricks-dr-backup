@@ -330,3 +330,13 @@ def test_backup_presence():
 ])
 def test_backup_content_overrides_rights_for_every_object(kwargs, expected):
     assert R["verdict"](**kwargs) == expected
+
+
+# ── Volumes techniques (même règle que lib/uc_ddl.is_technical_volume) ───
+
+def test_coverage_report_recognizes_technical_volumes_like_the_backup():
+    from lib.uc_ddl import is_technical_volume
+    for name in ("41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints", "checkpoints", "my_checkpoints",
+                 "41de57a5-2223-4864-9ab2-7d493aad3493"):
+        assert R["is_technical_volume"](name) == is_technical_volume(name)
+    assert R["is_technical_volume"]("41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints")
