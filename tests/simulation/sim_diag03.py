@@ -82,8 +82,14 @@ def api(path, params):
     if path == "/api/2.0/workspace/list":
         p = params["path"]
         tree = {"/": [("/Users", "DIRECTORY"), ("/Repos", "DIRECTORY"), ("/Shared", "DIRECTORY")],
-                "/Users": [("/Users/a", "DIRECTORY"), ("/Users/b", "DIRECTORY")],
-                "/Users/a": [("/Users/a/nb1", "NOTEBOOK"), ("/Users/a/nb2", "NOTEBOOK")],
+                "/Users": [("/Users/a", "DIRECTORY"), ("/Users/b", "DIRECTORY"), ("/Users/sp", "DIRECTORY")],
+                "/Users/a": [("/Users/a/nb1", "NOTEBOOK"), ("/Users/a/nb2", "NOTEBOOK"), ("/Users/a/.ide", "DIRECTORY")],
+                "/Users/a/.ide": [("/Users/a/.ide/x", "NOTEBOOK")],
+                # Dossier d'un SP : seulement les notebooks temporaires des jobs, exclus par 05 comme .ide
+                "/Users/sp": [("/Users/sp/.db_internal", "DIRECTORY")],
+                "/Users/sp/.db_internal": [("/Users/sp/.db_internal/__databricks_jobs_tmp", "DIRECTORY")],
+                "/Users/sp/.db_internal/__databricks_jobs_tmp": [(f"/Users/sp/.db_internal/__databricks_jobs_tmp/nb{i}", "NOTEBOOK")
+                                                                 for i in range(5)],
                 "/Users/b": [("/Users/b/nb", "NOTEBOOK")], "/Shared": [], "/Repos": []}
         return 200, {"objects": [{"path": x, "object_type": t} for x, t in tree.get(p, [])]}
     return 404, {}
@@ -109,6 +115,7 @@ expected = {
     "job_sauvegarde": "OK", "job_invisible_au_sp": "ABSENT",
     "etl": "ABSENT",                          # pipeline invisible au SP (cas client)
     "/Users/a": "OK", "/Users/b": "ABSENT", "/Repos": "AUTRE", "/Shared": "OK",
+    "/Users/sp": "OK",                        # seulement .db_internal, exclu du backup comme du comptage
 }
 got = {r["Objet"]: r["_code"] for r in g["rows"]}
 types = {r["Objet"]: r["Type"] for r in g["rows"]}

@@ -548,6 +548,15 @@ doc.add_paragraph(
     "fichiers (14_volume_files). Le rapport de couverture les classe « Exclu »."
 )
 
+add_heading(doc, "2.33 Rapport de couverture : dossiers techniques comptés à tort", 2)
+
+doc.add_paragraph(
+    "Depuis le §2.26, 05_workspace_config n'exporte plus les dossiers techniques .db_internal et .ide, mais "
+    "le rapport de couverture comptait encore leur contenu (par exemple les notebooks temporaires des jobs, "
+    "sous .db_internal/__databricks_jobs_tmp). Un dossier utilisateur ou de service principal qui ne contenait "
+    "qu'eux ressortait « Absent du dernier backup ». Le rapport ne les compte plus, comme le backup."
+)
+
 doc.add_page_break()
 
 

@@ -82,6 +82,8 @@ KeyIT dev (run en succès, rapport HTML + Excel écrit).
   pour un export refusé (fichier de plus de 50 Mo : refusé par l'API d'export). Validé sur KeyIT dev.
 - **Volumes techniques `<uuid>_checkpoints`** (§ 2.32) : exclus du backup (définition, droits, fichiers),
   « Exclu » dans le rapport de couverture.
+- **Dossiers techniques dans le rapport de couverture** (§ 2.33) : `.db_internal` et `.ide` ne sont plus
+  comptés (05 ne les exporte pas) ; un dossier qui ne contenait qu'eux sortait « Absent ».
 
 ## Contrôle des tables protégées (`diag_04_protected_tables`)
 

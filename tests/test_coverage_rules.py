@@ -340,3 +340,16 @@ def test_coverage_report_recognizes_technical_volumes_like_the_backup():
                  "41de57a5-2223-4864-9ab2-7d493aad3493"):
         assert R["is_technical_volume"](name) == is_technical_volume(name)
     assert R["is_technical_volume"]("41de57a5-2223-4864-9ab2-7d493aad3493_checkpoints")
+
+
+# ── Dossiers techniques du workspace (même liste que exclude_names de 05_workspace_config) ──
+
+@pytest.mark.parametrize("path", ["/Users/x/.db_internal", "/Users/x/.ide", "/Users/sp/.db_internal/__databricks_jobs_tmp"])
+def test_technical_workspace_dirs_are_not_counted(path):
+    # 05 ne les exporte pas : comptés, ils faisaient sortir le dossier « Absent du dernier backup »
+    assert R["is_technical_dir"](path)
+
+
+@pytest.mark.parametrize("path", ["/Users/x/projet", "/Users/x/.dbinternal_old", "/Shared/ide"])
+def test_ordinary_workspace_dirs_are_counted(path):
+    assert not R["is_technical_dir"](path)

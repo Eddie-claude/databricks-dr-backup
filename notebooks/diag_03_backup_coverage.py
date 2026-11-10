@@ -351,6 +351,16 @@ def is_technical_volume(name: str) -> bool:
     return bool(_TECHNICAL_VOLUME.match(name or ""))
 
 
+# Dossiers techniques créés par Databricks dans les dossiers utilisateurs (notebooks temporaires des
+# jobs, état de l'IDE) : non exportés par 05_workspace_config (exclude_names par défaut), donc non
+# comptés ici — sinon un dossier qui ne contient qu'eux sortait « Absent du dernier backup »
+TECHNICAL_DIR_NAMES = {".db_internal", ".ide"}
+
+
+def is_technical_dir(path: str) -> bool:
+    return bool(TECHNICAL_DIR_NAMES & set((path or "").split("/")))
+
+
 def verdict(def_cov: str, data_cov: str, excluded: bool = False, accessible=None, last_status=None,
             iac: bool = False, def_status=None) -> str:
     if excluded:
@@ -657,7 +667,8 @@ def _ws_count(path: str) -> dict:
         for o in _ws_list(stack.pop()):
             t = o.get("object_type")
             if t == "DIRECTORY":
-                stack.append(o["path"])
+                if not is_technical_dir(o["path"]):
+                    stack.append(o["path"])
             elif t in counts:
                 counts[t] += 1
     return counts
