@@ -78,7 +78,7 @@ headers = {"Authorization": f"Bearer {token}"}
 
 import sys
 sys.path.insert(0, dbutils.widgets.get("lib_path"))
-from workspace_export import call_with_retry, export_error, list_all_jobs, split_by_bytes
+from workspace_export import call_with_retry, export_error, is_too_large_export, list_all_jobs, split_by_bytes
 
 # >>> REGLES WORKSPACE
 def is_excluded(path: str, exclude_paths: list, exclude_names: set) -> bool:
@@ -226,6 +226,9 @@ print(f"[OK] {len(repos_acls)} repos sauvegardés")
 nb_ok    = 0
 nb_error = 0
 files_ok = 0
+# Objets de plus de 50 Mo refusés par l'API d'export : limite de la plateforme, signalés (sortie,
+# manifest, rapport de couverture) sans faire échouer le notebook ni dégrader le daily
+not_exportable = []
 EXPORT_TYPES = {"NOTEBOOK", "FILE", "DASHBOARD"}
 BATCH_SIZE   = 500   # objets exportés par vague : borne la mémoire du driver
 # Octets par écriture parquet : une écriture de données locales tient dans une seule tâche Spark,
@@ -241,18 +244,22 @@ OBJECT_SCHEMA = StructType([
 ])
 
 def export_object(obj: dict):
-    """(ligne à écrire, erreur) — export AUTO : contenu natif (source, .ipynb, fichier brut)."""
+    """(ligne à écrire, erreur, refus pour taille) — export AUTO : contenu natif (source, .ipynb,
+    fichier brut)."""
     path = obj.get("path", "")
     try:
         r = _get(f"{host}/api/2.0/workspace/export", params={"path": path, "format": "AUTO"}, timeout=60)
         if not r.ok:
-            return None, export_error(path, r.status_code, r.text)
+            if is_too_large_export(r.status_code, r.text):
+                return None, None, {"path": path, "object_type": obj.get("object_type"),
+                                    "reason": export_error(path, r.status_code, r.text).split(": ", 1)[1]}
+            return None, export_error(path, r.status_code, r.text), None
         d = r.json()
         content = base64.b64decode(d.get("content", ""))
         return (path, obj.get("object_type"), obj.get("language"), d.get("file_type") or "",
-                len(content), bytearray(content)), None
+                len(content), bytearray(content)), None, None
     except Exception as e:
-        return None, f"{path}: {_short(e)}"
+        return None, f"{path}: {_short(e)}", None
 
 manifest_entries = []
 if export_notebooks:
@@ -264,11 +271,14 @@ if export_notebooks:
         batch = to_export[start:start + BATCH_SIZE]
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_parallel) as ex:
             results = list(ex.map(export_object, batch))
-        rows = [row for row, err in results if row]
-        for _, err in results:
+        rows = [row for row, _, _ in results if row]
+        for _, err, too_large in results:
             if err:
                 nb_error += 1
                 print(f"  [WARN] Export échoué {err}")
+            if too_large:
+                not_exportable.append(too_large)
+                print(f"  [WARN] Non exportable (plus de 50 Mo, limite de l'API d'export) : {too_large['path']}")
         for group in split_by_bytes(rows, size=lambda row: row[4], max_bytes=WRITE_MAX_BYTES):
             try:
                 spark.createDataFrame(group, OBJECT_SCHEMA).coalesce(1).write.mode("append").parquet(objects_path)
@@ -290,9 +300,10 @@ if export_notebooks:
 
     _uc_put(f"{output_base}/workspace/manifest.json", json.dumps({
         "workspace_paths": workspace_paths, "exclude_paths": exclude_paths, "exclude_names": sorted(exclude_names),
-        "unreadable_dirs": unreadable_dirs, "objects": manifest_entries,
+        "unreadable_dirs": unreadable_dirs, "objects": manifest_entries, "not_exportable": not_exportable,
     }))
-    print(f"[OK] Exportés : {nb_ok} notebook(s), {files_ok} fichier(s)/dashboard(s), {nb_error} erreur(s)")
+    print(f"[OK] Exportés : {nb_ok} notebook(s), {files_ok} fichier(s)/dashboard(s), {nb_error} erreur(s)"
+          + (f", {len(not_exportable)} non exportable(s) (plus de 50 Mo)" if not_exportable else ""))
 else:
     print("[INFO] Export notebooks désactivé (export_notebooks=false)")
 
@@ -398,6 +409,7 @@ summary = {
     "notebooks_ok":         nb_ok,
     "files_ok":             files_ok,
     "notebooks_error":      nb_error,
+    "files_too_large":      len(not_exportable),
     "unreadable_dirs":      len(unreadable_dirs),
     "jobs_ok":              jobs_ok,
     "jobs_error":           jobs_error,
@@ -415,6 +427,7 @@ print(f"""
 ║  Notebooks exportés: {nb_ok:<20} ║
 ║  Fichiers exportés : {files_ok:<20} ║
 ║  Erreurs d'export  : {nb_error:<20} ║
+║  Non exportables   : {len(not_exportable):<20} ║
 ║  Dossiers illisibles: {len(unreadable_dirs):<19} ║
 ║  Jobs exportés     : {jobs_ok:<20} ║
 ║  Pipelines exportés: {pipelines_ok:<20} ║

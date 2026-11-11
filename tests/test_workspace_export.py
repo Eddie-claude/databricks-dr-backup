@@ -223,3 +223,24 @@ def test_export_error_keeps_the_api_reason():
 def test_export_error_with_a_non_json_body_is_truncated():
     msg = export_error("/p", 502, "<html>" + "x" * 1000)
     assert msg.startswith("/p: HTTP 502 — <html>") and len(msg) < 300
+
+
+# ── Objet trop gros pour l'API d'export (> 50 Mo) ────────────────────────
+
+from lib.workspace_export import is_too_large_export
+
+TOO_LARGE = ('{"error_code":"BAD_REQUEST","message":"File size imported is (314572800 bytes), '
+             'exceeded max size (52428800 bytes)"}')   # réponse réelle constatée sur KeyIT dev
+
+
+def test_api_size_limit_refusal_is_recognized():
+    assert is_too_large_export(400, TOO_LARGE)
+
+
+@pytest.mark.parametrize("status, body", [
+    (400, '{"error_code":"INVALID_PARAMETER_VALUE","message":"Path is a directory"}'),
+    (404, TOO_LARGE),                       # seul un refus 400 est une limite de taille
+    (400, "<html>Bad Request</html>"),
+])
+def test_other_failures_are_not_size_limits(status, body):
+    assert not is_too_large_export(status, body)

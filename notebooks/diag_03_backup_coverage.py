@@ -463,6 +463,7 @@ print(f"[OK] Règles appliquées : backup {backup_version}")
 # non lu, le calcul des droits reste alors le seul indicateur pour ce type. Lu pour un backup v4.2
 # seulement (en v4.1, les vues étaient exportées sans leur catalogue : noms non comparables).
 exported, exported_ws_paths, backup_files_unread = {}, None, []
+ws_not_exportable = []   # objets du workspace de plus de 50 Mo, refusés par l'API d'export (05)
 if last_backup_at and backup_version == "v4.2":
     _base = f"{backup_root}/{last_backup_date}"
 
@@ -481,8 +482,10 @@ if last_backup_at and backup_version == "v4.2":
                                    lambda t: {str(j.get("job_id")) for j in json.loads(t)})
     exported["PIPELINE"] = _backup_file("pipelines/pipelines_all.json", f"{_base}/pipelines/pipelines_all.json",
                                         lambda t: {str(x.get("pipeline_id")) for x in json.loads(t)})
-    exported_ws_paths = _backup_file("workspace/manifest.json", f"{_base}/workspace/manifest.json",
-                                     lambda t: [o.get("path", "") for o in json.loads(t).get("objects", [])])
+    _ws_manifest = _backup_file("workspace/manifest.json", f"{_base}/workspace/manifest.json", json.loads)
+    if _ws_manifest is not None:
+        exported_ws_paths = [o.get("path", "") for o in _ws_manifest.get("objects", [])]
+        ws_not_exportable = _ws_manifest.get("not_exportable", []) or []
     print("[OK] Contenu du dernier backup : " + ", ".join(
         f"{k.lower()} {len(v)}" for k, v in exported.items() if v is not None)
         + (f", workspace {len(exported_ws_paths)} objets" if exported_ws_paths is not None else ""))
@@ -1005,6 +1008,12 @@ if exported or last_status_by_table:
                      "n'explique plus qu'une absence."
                      + (f" Fichiers non lus, pour lesquels seul le calcul des droits est disponible : "
                         f"{e(', '.join(backup_files_unread))}." if backup_files_unread else ""))
+if ws_not_exportable:
+    _shown = ", ".join(f"<code>{e(o.get('path', ''))}</code>" for o in ws_not_exportable[:20])
+    attention.append(f"<b>{len(ws_not_exportable)}</b> fichier(s) du workspace de plus de 50 Mo, refusé(s) par "
+                     f"l'API d'export, ne sont pas sauvegardés : {_shown}"
+                     + (" …" if len(ws_not_exportable) > 20 else "")
+                     + ". Les déplacer vers un volume (sauvegardé) ou les reconstituer depuis leur source.")
 if not access_checked:
     attention.append("Les droits du compte de backup n'ont pas été vérifiés (paramètre <code>backup_principal</code> vide).")
 attention.append("Les permissions (GRANT) sont sauvegardées pour les catalogs, schémas et tables"

@@ -166,3 +166,10 @@ def export_error(path: str, status: int, body: str) -> str:
         return f"{path}: HTTP {status} {reason}".rstrip()
     except (ValueError, AttributeError):
         return f"{path}: HTTP {status} — {' '.join(str(body).split())[:200]}"
+
+
+def is_too_large_export(status: int, body: str) -> bool:
+    """Refus de l'API d'export pour un objet de plus de 50 Mo (HTTP 400 « exceeded max size »).
+    Limite de la plateforme, pas une panne du backup : l'objet est signalé « non exportable » sans
+    faire échouer 05_workspace_config — sinon le daily resterait « degraded » tant qu'il existe."""
+    return status == 400 and "exceeded max size" in (body or "")

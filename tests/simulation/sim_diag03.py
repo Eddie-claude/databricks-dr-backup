@@ -31,7 +31,9 @@ files = {
         {"table": "lab.edp.edp_partenaire", "status": "error", "reason": "droits insuffisants", "error": "[PERMISSION_DENIED]"}]),
     f"{ROOT}/{D}/jobs/jobs_all.json": json.dumps([{"job_id": 1}]),
     f"{ROOT}/{D}/pipelines/pipelines_all.json": "[]",
-    f"{ROOT}/{D}/workspace/manifest.json": json.dumps({"objects": [{"path": "/Users/a/nb1"}, {"path": "/Users/a/nb2"}]}),
+    f"{ROOT}/{D}/workspace/manifest.json": json.dumps({"objects": [{"path": "/Users/a/nb1"}, {"path": "/Users/a/nb2"}],
+                                                       "not_exportable": [{"path": "/Users/a/Base_primes.csv",
+                                                                           "reason": "HTTP 400 BAD_REQUEST — exceeded max size (52428800 bytes)"}]}),
 }
 mtimes = {f"{ROOT}/incremental/_manifests/{D}.json": MANIFEST_MTIME}
 
@@ -129,5 +131,6 @@ assert labels["lab.edp.v_view"] == "dans le backup" and labels["job_invisible_au
 html = out["html"]
 assert "Vue" in types.values() and "Table / vue" not in html
 assert "prime sur le calcul des droits" in html and "admin du workspace" in html
+assert "/Users/a/Base_primes.csv" in html and "50 Mo" in html      # fichier > 50 Mo signalé
 assert os.path.exists(g["xlsx_path"]) and os.path.exists(g["html_path"])
 print(f"[SIM OK] {len(got)} objets, verdicts conformes ; rapport {g['html_path']}")

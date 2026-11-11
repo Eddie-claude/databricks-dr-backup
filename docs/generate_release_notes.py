@@ -119,6 +119,8 @@ add_table(
          "Volumes d'état de streaming exclus du backup, « Exclu » dans le rapport de couverture (§2.32)"],
         ["Les messages « Export échoué » de 05_workspace_config indiquent la raison donnée par l'API",
          "Plus seulement « HTTP 400 » (§2.31)"],
+        ["Des lignes « Non exportable (plus de 50 Mo…) » dans 05_workspace_config et dans le rapport de couverture",
+         "Fichiers du workspace trop gros pour l'API d'export : signalés sans dégrader le daily (§2.34)"],
         ["Le rapport de couverture passe en vert les vues, volumes, fonctions, jobs, pipelines présents dans le backup",
          "Le contenu du dernier backup prime sur le calcul des droits pour tous les objets (§2.23)"],
     ],
@@ -555,6 +557,18 @@ doc.add_paragraph(
     "le rapport de couverture comptait encore leur contenu (par exemple les notebooks temporaires des jobs, "
     "sous .db_internal/__databricks_jobs_tmp). Un dossier utilisateur ou de service principal qui ne contenait "
     "qu'eux ressortait « Absent du dernier backup ». Le rapport ne les compte plus, comme le backup."
+)
+
+add_heading(doc, "2.34 Fichiers du workspace de plus de 50 Mo", 2)
+
+doc.add_paragraph(
+    "L'API d'export du workspace refuse tout objet de plus de 50 Mo (HTTP 400 « exceeded max size »). "
+    "Compté en erreur, un tel fichier faisait échouer 05_workspace_config et passer le daily en « degraded » "
+    "chaque nuit tant qu'il existait. C'est une limite de la plateforme, pas une panne : le fichier est "
+    "désormais signalé « non exportable » dans la sortie de 05, listé dans workspace/manifest.json "
+    "(not_exportable) et dans les points d'attention du rapport de couverture, sans faire échouer le "
+    "backup. Il n'est pas sauvegardé : le déplacer vers un volume (sauvegardé par 14_volume_files) ou "
+    "le reconstituer depuis sa source."
 )
 
 doc.add_page_break()

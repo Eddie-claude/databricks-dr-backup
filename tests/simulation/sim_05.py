@@ -111,3 +111,17 @@ assert f"{ROOT}/2026-11-03/jobs/jobs_all.json" in files
 manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
 assert {o["path"] for o in manifest["objects"]} == {f"/Shared/f{i}.csv" for i in range(5)}
 print("[SIM OK] 05 gros contenus : lots ≤ budget, objet trop gros compté en erreur, jobs et pipelines exportés")
+
+# Option B (11.11) : un fichier de plus de 50 Mo, refusé par l'API d'export, est signalé sans faire
+# échouer 05 — sinon le daily resterait « degraded » chaque nuit tant que le fichier existe
+TL_TREE = {"/": [("/Shared", "DIRECTORY")],
+           "/Shared": [("/Shared/nb", "NOTEBOOK"), ("/Shared/Base_primes.csv", "FILE")]}
+too_large = (400, {"error_code": "BAD_REQUEST",
+                   "message": "File size imported is (314572800 bytes), exceeded max size (52428800 bytes)"})
+summary, log, listed, files = run(admin=True, tree=TL_TREE, contents={"/Shared/Base_primes.csv": too_large})
+assert summary["notebooks_error"] == 0 and summary["files_too_large"] == 1, summary   # pas d'échec de 05
+assert "Non exportable" in log and "/Shared/Base_primes.csv" in log
+manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
+assert [o["path"] for o in manifest["not_exportable"]] == ["/Shared/Base_primes.csv"], manifest
+assert "52428800" in manifest["not_exportable"][0]["reason"]
+print("[SIM OK] 05 fichier > 50 Mo : signalé non exportable dans le manifest, sans échec du notebook")
