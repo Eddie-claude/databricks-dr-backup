@@ -26,7 +26,7 @@
 | `dr-backup-grants-sync` | 00:30 chaque nuit | Verifie (report) ou accorde (apply) les droits du compte de backup |
 | `dr-backup-daily` | 01:00 chaque nuit | Orchestrateur 00 : 01, 02, 14, 05, 03, 04, 06 |
 | `dr-backup-monthly` | 02:00 le 1er du mois | 06 avec enable_monthly : snapshot mensuel |
-| `dr-backup-coverage-report` | 06:00 le 1er du mois | diag_03 : couverture reelle d'apres le contenu du backup (HTML + Excel) |
+| `dr-backup-coverage-report` | 06:00 le 1er du mois | diag_03 : couverture reelle d'apres le contenu du backup, ou son inventaire dans `meta_root` (HTML + Excel) |
 
 ---
 
@@ -54,6 +54,9 @@ backup/
     monthly/{YYYY-MM}/                  Snapshot mensuel complet
       {catalog}/{schema}/{table}/
   latest.json                           Dernier backup termine (date + statut)
+
+{meta_root}/                            Emplacement distinct, facultatif
+  coverage_inventory.json               Inventaire du dernier backup, lu par le rapport de couverture
 ```
 
 ---
@@ -67,6 +70,7 @@ backup/
 | **snapshot monthly** | Copie independante prise le 1er du mois a partir du dernier backup daily termine |
 | **VACUUM** | Nettoyage des fichiers Delta obsoletes (hebdomadaire, le dimanche par defaut) |
 | **manifest.json** | Inventaire des tables, jobs et notebooks sauvegardes ce jour |
+| **coverage_inventory.json** | Resume du contenu du dernier backup (statut des tables, objets exportes), ecrit dans `meta_root` : le rapport de couverture le lit sans acceder au stockage du backup |
 | **latest.json** | Pointeur vers le dernier backup termine ; reference du snapshot mensuel et du restore |
 | **tables FOREIGN** | Tables federees (ex. index AI Search) : non clonees, classees « Non couvert » sauf si declarees dans `iac_file` (« As code ») |
 | **dry_run** | Mode simulation : aucune modification appliquee, verification uniquement |

@@ -28,6 +28,7 @@ def _uc_put(path: str, content: str) -> None:
 # COMMAND ----------
 dbutils.widgets.text("backup_root",    "", "Backup root (abfss://...)")
 dbutils.widgets.text("backup_date",    str(date.today()), "Date backup YYYY-MM-DD")
+dbutils.widgets.text("meta_root",      "", "Racine de l'inventaire de couverture (abfss://..., optionnel)")
 # lib/ est déployé par le bundle à côté de notebooks/ : …/files/notebooks/x → …/files/lib
 _nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
 _nb_path = _nb_path if _nb_path.startswith("/Workspace") else "/Workspace" + _nb_path
@@ -46,6 +47,11 @@ if not backup_root.startswith("abfss://"):
 # retrouver son checkpoint (_checkpoints/{backup_date}.json, indexé par date) et donc de
 # reprendre exactement où il s'est arrêté, y compris un jour plus tard.
 backup_date    = dbutils.widgets.get("backup_date").strip() or str(date.today())
+# Optionnel : emplacement distinct du backup où écrire l'inventaire de couverture, lu par
+# diag_03_backup_coverage. Le compte qui produit le rapport n'a alors pas accès à backup_root.
+meta_root      = dbutils.widgets.get("meta_root").strip().rstrip("/")
+if meta_root and not meta_root.startswith("abfss://"):
+    raise ValueError("meta_root invalide — attendu : abfss://... (ou vide)")
 lib_path       = dbutils.widgets.get("lib_path")
 retain_daily   = dbutils.widgets.get("retain_daily")
 retain_weekly  = dbutils.widgets.get("retain_weekly")
@@ -270,6 +276,45 @@ run_step("retention", "./06_retention", {
     "vacuum_dow":     vacuum_dow,
     "max_parallel":   max_parallel,
 }, critical=False)
+
+# COMMAND ----------
+# DBTITLE 1, Inventaire de couverture dans meta_root (non critique)
+
+# Résumé unique de ce que ce backup contient réellement (tables et leur statut, définitions UC, jobs,
+# pipelines, workspace), écrit hors de backup_root. diag_03_backup_coverage le lit à la place des
+# fichiers du backup. Écrit avant latest.json : un échec ici dégrade le statut du run.
+if meta_root:
+    _start = time.time()
+    try:
+        import sys
+        from datetime import datetime, timezone
+        sys.path.insert(0, lib_path)
+        from coverage_inventory import collect_inventory, inventory_path
+
+        def _read_text(path: str) -> str:
+            rows = spark.read.text(path, wholetext=True).collect()
+            return rows[0][0] if rows else ""      # fichier vide (aucune fonction, aucun volume…)
+
+        _now = datetime.now(timezone.utc).replace(tzinfo=None)
+        try:
+            _clone_manifest = f"{backup_root}/incremental/_manifests/{backup_date}.json"
+            _manifest_at = datetime.fromtimestamp(dbutils.fs.ls(_clone_manifest)[0].modificationTime / 1000,
+                                                  timezone.utc).replace(tzinfo=None)
+        except Exception:
+            _manifest_at = _now
+        inventory = collect_inventory(_read_text, backup_root, backup_date, global_status,
+                                      manifest_written_at=_manifest_at, written_at=_now)
+        _uc_put(inventory_path(meta_root), json.dumps(inventory))
+        steps.append({"name": "coverage_inventory", "status": "success", "duration_s": int(time.time() - _start)})
+        print(f"[OK] Inventaire de couverture : {inventory_path(meta_root)} — {len(inventory['tables'])} tables"
+              + (f" ; fichiers du backup non lus : {', '.join(inventory['unread'])}" if inventory["unread"] else ""))
+    except Exception as e:
+        steps.append({"name": "coverage_inventory", "status": "error", "duration_s": int(time.time() - _start),
+                      "error": str(e)})
+        global_status = "degraded"
+        print(f"[ERROR] coverage_inventory: {e}")
+else:
+    print("[INFO] meta_root vide : inventaire de couverture non écrit")
 
 # COMMAND ----------
 # DBTITLE 1, Mettre à jour latest.json avec statut global

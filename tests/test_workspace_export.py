@@ -230,7 +230,7 @@ def test_export_error_with_a_non_json_body_is_truncated():
 from lib.workspace_export import is_too_large_export
 
 TOO_LARGE = ('{"error_code":"BAD_REQUEST","message":"File size imported is (314572800 bytes), '
-             'exceeded max size (52428800 bytes)"}')   # réponse réelle constatée sur KeyIT dev
+             'exceeded max size (52428800 bytes)"}')   # réponse réelle de l'API
 
 
 def test_api_size_limit_refusal_is_recognized():

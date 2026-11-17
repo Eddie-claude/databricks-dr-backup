@@ -121,6 +121,10 @@ add_table(
          "Plus seulement « HTTP 400 » (§2.31)"],
         ["Des lignes « Non exportable (plus de 50 Mo…) » dans 05_workspace_config et dans le rapport de couverture",
          "Fichiers du workspace trop gros pour l'API d'export : signalés sans dégrader le daily (§2.34)"],
+        ["Une étape coverage_inventory dans le daily et un fichier coverage_inventory.json dans meta_root, si la variable est renseignée",
+         "Le rapport de couverture se produit sans accès au stockage du backup (§2.35)"],
+        ["Un dossier tests/ dans la livraison",
+         "Tests unitaires et simulations rejouables sur un poste, sans Databricks (§2.36)"],
         ["Le rapport de couverture passe en vert les vues, volumes, fonctions, jobs, pipelines présents dans le backup",
          "Le contenu du dernier backup prime sur le calcul des droits pour tous les objets (§2.23)"],
     ],
@@ -569,6 +573,39 @@ doc.add_paragraph(
     "(not_exportable) et dans les points d'attention du rapport de couverture, sans faire échouer le "
     "backup. Il n'est pas sauvegardé : le déplacer vers un volume (sauvegardé par 14_volume_files) ou "
     "le reconstituer depuis sa source."
+)
+
+add_heading(doc, "2.35 Rapport de couverture sans accès au stockage du backup", 2)
+
+doc.add_paragraph(
+    "Le rapport de couverture compare ce qui existe dans la plateforme à ce que le dernier backup contient "
+    "réellement. Il devait donc voir tout le catalogue et lire les fichiers du backup, ce que des règles de "
+    "gouvernance peuvent interdire à un même compte. Sans accès aux fichiers du backup, il retombait sur le "
+    "seul calcul des droits, qui ne dit pas si un objet a vraiment été sauvegardé."
+)
+doc.add_paragraph(
+    "Nouvelle variable meta_root (facultative) : un emplacement distinct de backup_root. À la fin de chaque "
+    "daily, 00_orchestrator y écrit un fichier unique, coverage_inventory.json : date et statut du backup, "
+    "statut de chaque table au clone, noms des catalogs, schémas, tables, vues, volumes et fonctions dont la "
+    "définition est exportée, identifiants des jobs et pipelines exportés, chemins des objets du workspace "
+    "exportés et fichiers non exportables. L'inventaire ne contient ni données ni définitions (DDL)."
+)
+doc.add_paragraph(
+    "Quand meta_root est renseigné, diag_03_backup_coverage lit uniquement cet inventaire : le compte qui "
+    "produit le rapport a besoin du catalogue et de la lecture de meta_root, plus de backup_root. Les verdicts "
+    "sont les mêmes qu'avec la lecture directe du backup. L'écriture de l'inventaire est une étape du daily "
+    "(coverage_inventory) : son échec passe le run en « degraded ». Un fichier du backup que l'orchestrateur "
+    "n'a pas pu lire est noté dans l'inventaire et signalé par le rapport. Si l'inventaire est illisible ou "
+    "d'un format inconnu, le rapport le signale et s'en tient au calcul des droits. meta_root vide : rien ne "
+    "change, le rapport lit backup_root comme avant."
+)
+
+add_heading(doc, "2.36 Tests livrés", 2)
+
+doc.add_paragraph(
+    "La livraison contient désormais le dossier tests/ (tests unitaires des règles et simulations de bout en "
+    "bout de 01_uc_metadata, 05_workspace_config et diag_03_backup_coverage), avec requirements-dev.txt et "
+    "pyproject.toml. Ils se rejouent sur un poste, sans Databricks : voir le guide de déploiement, §4.1."
 )
 
 doc.add_page_break()

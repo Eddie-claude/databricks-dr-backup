@@ -15,10 +15,10 @@ from fakes import FakeSpark, install
 
 ROOT = "abfss://c@s.dfs.core.windows.net/backup"
 TREE = {"/": [("/Users", "DIRECTORY"), ("/Shared", "DIRECTORY"), ("/Repos", "DIRECTORY")],
-        "/Users": [("/Users/favrel@gm.ch", "DIRECTORY")],
-        "/Users/favrel@gm.ch": [("/Users/favrel@gm.ch/nb", "NOTEBOOK"), ("/Users/favrel@gm.ch/.db_internal", "DIRECTORY"),
-                                ("/Users/favrel@gm.ch/.ide", "DIRECTORY")],
-        "/Users/favrel@gm.ch/.db_internal": [("/Users/favrel@gm.ch/.db_internal/x", "FILE")],
+        "/Users": [("/Users/u@x.ch", "DIRECTORY")],
+        "/Users/u@x.ch": [("/Users/u@x.ch/nb", "NOTEBOOK"), ("/Users/u@x.ch/.db_internal", "DIRECTORY"),
+                                ("/Users/u@x.ch/.ide", "DIRECTORY")],
+        "/Users/u@x.ch/.db_internal": [("/Users/u@x.ch/.db_internal/x", "FILE")],
         "/Shared": [("/Shared/f.sh", "FILE")]}
 
 
@@ -89,7 +89,7 @@ assert summary["repos_count"] == 2, summary                       # deux pages d
 assert summary["pipelines_ok"] == 1 and summary["jobs_ok"] == 1 and summary["notebooks_ok"] == 1
 manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
 assert manifest["exclude_names"] == [".db_internal", ".ide"]
-assert {o["path"] for o in manifest["objects"]} == {"/Users/favrel@gm.ch/nb", "/Shared/f.sh"}
+assert {o["path"] for o in manifest["objects"]} == {"/Users/u@x.ch/nb", "/Shared/f.sh"}
 print("[SIM OK] 05 admin : repos paginés (2), job et pipeline exportés, manifest sans dossiers techniques")
 
 # Cas datalab : contenus volumineux. Plafond d'une écriture (rpc) : 100 octets ; budget d'un lot : 100.

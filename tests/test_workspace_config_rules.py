@@ -12,7 +12,7 @@ NAMES = {".db_internal", ".ide"}
 
 def test_technical_folders_are_excluded_at_any_depth():
     # Cas client : PERMISSION_DENIED sur /Users/<u>/.db_internal ; idem /Users/<u>/.ide
-    assert is_excluded("/Users/favrel@groupemutuel.ch/.db_internal", ["/Repos"], NAMES)
+    assert is_excluded("/Users/u@x.ch/.db_internal", ["/Repos"], NAMES)
     assert is_excluded("/Users/u/.ide/state/x", ["/Repos"], NAMES)
     assert is_excluded("/Shared/projet/.ide", ["/Repos"], NAMES)
 

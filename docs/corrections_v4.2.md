@@ -87,6 +87,12 @@ KeyIT dev (run en succès, rapport HTML + Excel écrit).
 - **Fichiers du workspace de plus de 50 Mo** (§ 2.34) : refusés par l'API d'export, signalés « non
   exportables » (sortie de 05, `workspace/manifest.json`, points d'attention du rapport de couverture)
   sans faire échouer 05 ni dégrader le daily.
+- **Rapport de couverture sans accès au stockage du backup** (§ 2.35) : variable `meta_root` (facultative) ;
+  le daily y écrit `coverage_inventory.json` (statut des tables, noms des objets exportés, jobs, pipelines,
+  workspace — ni données ni DDL) et `diag_03` lit uniquement ce fichier. Mêmes verdicts qu'en lisant le backup.
+  Validé sur KeyIT dev le 2026-11-17 : daily en succès, rapport produit depuis l'inventaire seul identique
+  (72 objets) à celui produit depuis le backup.
+- **Tests livrés** (§ 2.36) : `tests/`, `requirements-dev.txt`, `pyproject.toml` dans la livraison.
 
 ## Contrôle des tables protégées (`diag_04_protected_tables`)
 

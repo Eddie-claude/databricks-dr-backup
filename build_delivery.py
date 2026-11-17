@@ -1,7 +1,8 @@
 """Construit le dossier et le ZIP de livraison client : ../DR_Backup_Livraison_AAAAMMJJ(.zip).
 
 Périmètre livré : databricks.yml (valeurs propres à l'environnement de développement masquées, job
-Game Day retiré), docs/*.docx livrés, lib/, notebooks/ (hors demo/), scripts/, requirements.txt.
+Game Day retiré), docs/*.docx livrés, lib/, notebooks/ (hors demo/), scripts/, requirements.txt,
+et les tests (tests/, requirements-dev.txt, pyproject.toml) pour que le client puisse les rejouer.
 Fichiers texte écrits en LF. Usage : python build_delivery.py [AAAAMMJJ]
 """
 import re
@@ -18,7 +19,7 @@ DEST = OUT / "DR_Backup"
 
 DOCS = ["DR_Backup_Guide_Deploiement_v4.2.docx", "DR_Backup_Notes_de_Version_v4.2.docx",
         "DR_Backup_Runbook_Restauration_v4.2.docx"]
-EXCLUDED_NAMES = {"__pycache__", "demo", "gameday.py"}
+EXCLUDED_NAMES = {"__pycache__", "demo", "gameday.py", "test_gameday.py"}
 
 # Valeurs de l'environnement de développement → valeurs génériques
 MASKS = [
@@ -44,7 +45,7 @@ def delivered_yml(text: str) -> str:
 
 def copy_lf(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if src.suffix in (".py", ".yml", ".txt", ".j2", ".md"):
+    if src.suffix in (".py", ".yml", ".txt", ".j2", ".md", ".toml"):
         dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
     else:
         shutil.copy2(src, dst)
@@ -60,11 +61,18 @@ if OUT.exists():
     shutil.rmtree(OUT)
 DEST.mkdir(parents=True)
 (DEST / "databricks.yml").write_bytes(delivered_yml((ROOT / "databricks.yml").read_text(encoding="utf-8")).replace("\r\n", "\n").encode("utf-8"))
-copy_lf(ROOT / "requirements.txt", DEST / "requirements.txt")
+for name in ("requirements.txt", "requirements-dev.txt", "pyproject.toml"):
+    copy_lf(ROOT / name, DEST / name)
 for d in DOCS:
     copy_lf(ROOT / "docs" / d, DEST / "docs" / d)
-for rel in ("lib", "notebooks", "scripts"):
+for rel in ("lib", "notebooks", "scripts", "tests"):
     copy_tree(rel)
+
+# Les tests livrés ne portent ni valeur de l'environnement de développement ni adresse réelle
+for p in sorted((DEST / "tests").rglob("*.py")):
+    text = p.read_text(encoding="utf-8").lower()
+    for forbidden in ("keyit", "adb-", "groupemutuel"):
+        assert forbidden not in text, f"{p.relative_to(DEST)} : valeur à neutraliser ({forbidden})"
 
 files = sorted(p for p in DEST.rglob("*") if p.is_file())
 with zipfile.ZipFile(OUT.with_suffix(".zip"), "w", zipfile.ZIP_DEFLATED) as z:

@@ -27,8 +27,9 @@ flowchart LR
         R3 -- Non --> R5["Reporte"]
     end
 
-    R4 --> FIN
-    R5 --> FIN
+    R4 --> INV
+    R5 --> INV
+    INV["Inventaire de couverture<br/>coverage_inventory.json dans meta_root<br/>si meta_root est renseigne"] --> FIN
     FIN["latest.json<br/>date + statut"] --> END([Fin])
 
     style CRITICAL fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px

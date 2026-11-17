@@ -50,7 +50,7 @@ TABLES = [T("ok", "MANAGED"), T("edp_partenaire", "MANAGED"), T("v_view", "VIEW"
 
 def sql(q):
     if "current_user()" in q:
-        return [{"u": "admin@gm.ch"}]
+        return [{"u": "admin@x.ch"}]
     if ".schemata" in q:
         return [{"catalog_name": "lab", "schema_name": s, "schema_owner": "x", "created_by": "x", "created": OLD}
                 for s in ("edp", "default")]
@@ -134,3 +134,36 @@ assert "prime sur le calcul des droits" in html and "admin du workspace" in html
 assert "/Users/a/Base_primes.csv" in html and "50 Mo" in html      # fichier > 50 Mo signalé
 assert os.path.exists(g["xlsx_path"]) and os.path.exists(g["html_path"])
 print(f"[SIM OK] {len(got)} objets, verdicts conformes ; rapport {g['html_path']}")
+
+# ── Gouvernance : rapport produit depuis l'inventaire de meta_root, sans accès au backup ──────────
+# L'orchestrateur écrit l'inventaire ; le compte du rapport ne lit QUE ce fichier (backup_root vide,
+# aucun fichier du backup disponible) et doit rendre exactement les mêmes verdicts.
+from datetime import timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
+from lib.coverage_inventory import collect_inventory, inventory_path
+
+META = "abfss://c@s.dfs.core.windows.net/meta"
+inv = collect_inventory(lambda path: files[path], ROOT, D, "degraded",
+                        manifest_written_at=datetime.fromtimestamp(MANIFEST_MTIME / 1000, timezone.utc).replace(tzinfo=None),
+                        written_at=datetime(2026, 11, 2, 4, 0))
+meta_files = {inventory_path(META): json.dumps(inv)}
+spark2 = FakeSpark(sql, meta_files)
+g2, out2, _ = install(spark2, api, meta_files, {"backup_principal": widgets["backup_principal"], "backup_root": "",
+                                               "meta_root": META, "output_dir": tempfile.mkdtemp()})
+exec(compile(src, "diag_03", "exec"), g2)
+got2 = {r["Objet"]: r["_code"] for r in g2["rows"]}
+assert got2 == got, {k: (got2.get(k), got[k]) for k in got if got2.get(k) != got[k]}
+assert {r["Objet"]: r["Dernier backup"] for r in g2["rows"]} == labels
+assert g2["last_backup_at"] == g["last_backup_at"] and g2["backup_version"] == "v4.2"
+assert "/Users/a/Base_primes.csv" in out2["html"] and "prime sur le calcul des droits" in out2["html"]
+assert set(meta_files) == {inventory_path(META)}, "le rapport ne doit rien écrire ni lire hors de l'inventaire"
+print(f"[SIM OK] meta_root : mêmes {len(got2)} verdicts depuis l'inventaire seul, sans accès au backup")
+
+# Inventaire illisible : le rapport le dit et retombe sur le calcul des droits (rien n'est « OK » à tort)
+g3, out3, _ = install(FakeSpark(sql, {}), api, {}, {"backup_principal": widgets["backup_principal"], "backup_root": "",
+                                                   "meta_root": META, "output_dir": tempfile.mkdtemp()})
+exec(compile(src, "diag_03", "exec"), g3)
+assert any("Inventaire du backup non lisible" in w for w in g3["warnings"])
+assert {r["Objet"]: r["_code"] for r in g3["rows"]}["lab.edp.ok"] == "INACCESSIBLE"
+print("[SIM OK] meta_root illisible : avertissement, aucun objet déclaré sauvegardé à tort")

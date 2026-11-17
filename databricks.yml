@@ -6,6 +6,9 @@ variables:
   backup_root:
     description: "Chemin ADLS racine du backup (abfss://...)"
     default: "abfss://uc-data@st10keyitdpdrpdevchn00.dfs.core.windows.net/backup"
+  meta_root:
+    description: "Optionnel — racine ADLS (abfss://...), distincte de backup_root, où le daily écrit l'inventaire de couverture (coverage_inventory.json). Renseignée, dr-backup-coverage-report lit uniquement cet inventaire : le compte du rapport n'a pas besoin d'accéder à backup_root. Vide = le rapport lit backup_root, comme avant."
+    default: ""
   notification_email:
     description: "Email de notification en cas d'échec"
     default: "efi@keyit.ch"
@@ -99,6 +102,8 @@ resources:
             notebook_path: ./notebooks/00_orchestrator.py
             base_parameters:
               backup_root:    ${var.backup_root}
+              # Optionnel : où écrire l'inventaire lu par dr-backup-coverage-report (vide = non écrit)
+              meta_root:      ${var.meta_root}
               # lib/ déployé par ce bundle, toujours synchrone avec les notebooks
               lib_path:       ${workspace.file_path}/lib
               # Vide = date du jour. À renseigner (AAAA-MM-JJ) via « Run now with different
@@ -270,6 +275,7 @@ resources:
             notebook_path: ./notebooks/diag_03_backup_coverage.py
             base_parameters:
               backup_root:             ${var.backup_root}
+              meta_root:               ${var.meta_root}
               backup_principal:        ${var.backup_principal}
               iac_identities:          ${var.iac_identities}
               excluded_catalogs:       ""

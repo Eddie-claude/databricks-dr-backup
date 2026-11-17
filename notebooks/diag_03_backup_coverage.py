@@ -21,6 +21,7 @@
 # MAGIC | `iac_file` | (optionnel) Fichier listant les objets gérés en code, un nom complet par ligne (`catalog.schema.objet`, nom d'external location…) |
 # MAGIC | `excluded_catalogs` | Catalogs exclus volontairement du backup (séparés par des virgules) |
 # MAGIC | `backup_root` | (optionnel) Racine du backup `abfss://…` : vérifie le dernier backup réel et détecte la version déployée |
+# MAGIC | `meta_root` | (optionnel) Racine `abfss://…` où le backup écrit son inventaire (`coverage_inventory.json`). Renseigné, le rapport lit **uniquement** cet inventaire : aucun accès au stockage du backup n'est nécessaire, `backup_root` est ignoré |
 # MAGIC | `backup_version` | `auto` (détectée depuis `backup_root`), `v4.1` ou `v4.2` |
 # MAGIC | `count_workspace_objects` | Compter les notebooks / fichiers par dossier du workspace (plus long) |
 # MAGIC | `output_dir` | Dossier du workspace où écrire le HTML et l'Excel (vide = dossier personnel) |
@@ -74,6 +75,7 @@ dbutils.widgets.text("iac_identities",          "",      "Identités de déploie
 dbutils.widgets.text("iac_file",                "",      "Fichier des objets as code (optionnel)")
 dbutils.widgets.text("excluded_catalogs",       "",      "Catalogs exclus volontairement (virgules)")
 dbutils.widgets.text("backup_root",             "",      "Racine du backup abfss://… (optionnel)")
+dbutils.widgets.text("meta_root",               "",      "Racine de l'inventaire abfss://… (remplace backup_root)")
 dbutils.widgets.dropdown("backup_version",      "auto",  ["auto", "v4.1", "v4.2"], "Version du backup déployée")
 dbutils.widgets.dropdown("count_workspace_objects", "true", ["true", "false"], "Compter les objets du workspace")
 dbutils.widgets.text("output_dir",              "",      "Dossier de sortie (workspace)")
@@ -86,6 +88,7 @@ iac_identities    = {x.lower() for x in _csv("iac_identities")}
 iac_file          = dbutils.widgets.get("iac_file").strip()
 excluded_catalogs = {x.lower() for x in _csv("excluded_catalogs")}
 backup_root       = dbutils.widgets.get("backup_root").strip().rstrip("/")
+meta_root         = dbutils.widgets.get("meta_root").strip().rstrip("/")
 backup_version    = dbutils.widgets.get("backup_version")
 count_ws_objects  = dbutils.widgets.get("count_workspace_objects") == "true"
 current_user      = spark.sql("SELECT current_user()").collect()[0][0]
@@ -411,6 +414,34 @@ def verdict(def_cov: str, data_cov: str, excluded: bool = False, accessible=None
     if def_cov == "IAC":
         return "AS_CODE"
     return "OK"
+
+SUPPORTED_INVENTORY_VERSION = 1
+
+
+def parse_inventory(inv) -> dict:
+    """Inventaire de couverture écrit par 00_orchestrator dans meta_root → ce que le rapport lisait
+    dans les fichiers du backup. Lève ValueError si le fichier n'est pas un inventaire compris par
+    cette version du rapport (jamais d'interprétation partielle silencieuse)."""
+    from datetime import datetime
+    if not isinstance(inv, dict) or inv.get("inventory_version") != SUPPORTED_INVENTORY_VERSION:
+        raise ValueError(f"inventaire de version {inv.get('inventory_version') if isinstance(inv, dict) else '?'} "
+                         f"non pris en charge (attendu : {SUPPORTED_INVENTORY_VERSION})")
+    if not inv.get("date") or not isinstance(inv.get("tables"), dict):
+        raise ValueError("inventaire incomplet : date ou tables manquantes")
+    ws = inv.get("workspace") or {}
+    try:
+        backup_at = datetime.fromisoformat(inv.get("manifest_written_at") or inv["date"])
+    except ValueError:
+        backup_at = datetime.fromisoformat(inv["date"])
+    return {
+        "date": inv["date"], "status": inv.get("status"), "version": inv.get("backup_version") or "v4.2",
+        "backup_at": backup_at,
+        "tables": {str(k).lower(): v for k, v in inv["tables"].items()},
+        "exported": {k: (None if v is None else {str(x) for x in v}) for k, v in (inv.get("exported") or {}).items()},
+        "ws_paths": ws.get("paths"),
+        "ws_not_exportable": ws.get("not_exportable") or [],
+        "unread": list(inv.get("unread") or []),
+    }
 # <<< REGLES
 
 # COMMAND ----------
@@ -431,7 +462,26 @@ def _read_text(path: str) -> str:
     return rows[0][0] if rows else ""      # fichier vide (aucune fonction, aucun volume…)
 
 last_status_by_table, last_backup_date, last_backup_status, last_backup_at = {}, None, None, None
-if backup_root:
+# Inventaire de couverture (meta_root) : écrit par 00_orchestrator à la fin de chaque backup, il porte
+# tout ce que le rapport lisait dans backup_root. Le compte du rapport n'a alors besoin d'aucun accès
+# au stockage du backup.
+inventory, backup_source = None, backup_root
+if meta_root:
+    backup_source = f"{meta_root}/coverage_inventory.json"
+    try:
+        inventory = parse_inventory(json.loads(_read_text(backup_source)))
+        last_backup_date, last_backup_status = inventory["date"], inventory["status"]
+        last_status_by_table, last_backup_at = inventory["tables"], inventory["backup_at"]
+        if backup_version == "auto":
+            backup_version = inventory["version"]
+        print(f"[OK] Inventaire du dernier backup : {last_backup_date} ({last_backup_status}), "
+              f"{len(last_status_by_table)} tables, manifest écrit le {last_backup_at:%Y-%m-%d %H:%M} UTC")
+        if (run_at - last_backup_at).days >= 2:
+            warn(f"Le dernier backup date du {last_backup_date} : le rapport compare l'inventaire actuel à un "
+                 "backup de plus de 2 jours")
+    except Exception as e:
+        warn(f"Inventaire du backup non lisible ({backup_source}) : {_short(e)}")
+elif backup_root:
     try:
         latest = json.loads(_read_text(f"{backup_root}/latest.json"))
         last_backup_date, last_backup_status = latest["date"], latest.get("status")
@@ -456,7 +506,7 @@ if backup_root:
 
 if backup_version == "auto":
     backup_version = "v4.1"
-    warn("Version du backup déployée inconnue (backup_root vide ou illisible) : hypothèse prudente v4.1")
+    warn("Version du backup déployée inconnue (meta_root / backup_root vide ou illisible) : hypothèse prudente v4.1")
 print(f"[OK] Règles appliquées : backup {backup_version}")
 
 # Définitions réellement présentes dans le dernier backup : {type: noms ou identifiants}. None = fichier
@@ -464,7 +514,12 @@ print(f"[OK] Règles appliquées : backup {backup_version}")
 # seulement (en v4.1, les vues étaient exportées sans leur catalogue : noms non comparables).
 exported, exported_ws_paths, backup_files_unread = {}, None, []
 ws_not_exportable = []   # objets du workspace de plus de 50 Mo, refusés par l'API d'export (05)
-if last_backup_at and backup_version == "v4.2":
+if inventory:
+    exported, exported_ws_paths = inventory["exported"], inventory["ws_paths"]
+    ws_not_exportable, backup_files_unread = inventory["ws_not_exportable"], inventory["unread"]
+    for _label in backup_files_unread:
+        print(f"[WARN] {_label} non lu par le backup : absent de l'inventaire")
+elif last_backup_at and backup_version == "v4.2":
     _base = f"{backup_root}/{last_backup_date}"
 
     def _backup_file(label: str, path: str, parse):
@@ -486,9 +541,10 @@ if last_backup_at and backup_version == "v4.2":
     if _ws_manifest is not None:
         exported_ws_paths = [o.get("path", "") for o in _ws_manifest.get("objects", [])]
         ws_not_exportable = _ws_manifest.get("not_exportable", []) or []
+if exported:
     print("[OK] Contenu du dernier backup : " + ", ".join(
-        f"{k.lower()} {len(v)}" for k, v in exported.items() if v is not None)
-        + (f", workspace {len(exported_ws_paths)} objets" if exported_ws_paths is not None else ""))
+    f"{k.lower()} {len(v)}" for k, v in exported.items() if v is not None)
+    + (f", workspace {len(exported_ws_paths)} objets" if exported_ws_paths is not None else ""))
 
 # COMMAND ----------
 # MAGIC %md ## 2 — Inventaire du metastore

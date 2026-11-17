@@ -530,7 +530,9 @@ add_table(
         ["backup_principal", "Groupe ou service principal du backup : vérifie qu'il a les droits sur chaque objet, "
                              "y compris ceux hérités de ses groupes (vide = non vérifié)"],
         ["backup_root", "Racine du backup : contrôle le résultat du dernier backup réel et détecte la version déployée"],
-        ["backup_version", "auto (détectée depuis backup_root), v4.1 ou v4.2 : règles de couverture appliquées"],
+        ["meta_root", "Racine de l'inventaire de couverture écrit par le daily. Renseigné, le rapport lit uniquement "
+                      "cet inventaire et ignore backup_root (voir « Produire le rapport sans accès au stockage du backup »)"],
+        ["backup_version", "auto (détectée depuis backup_root ou l'inventaire), v4.1 ou v4.2 : règles de couverture appliquées"],
         ["iac_identities", "Identités qui déploient l'IaC : les objets qu'elles ont créés sont classés « as code »"],
         ["iac_file", "Liste optionnelle d'objets gérés en code, un nom complet par ligne"],
         ["excluded_catalogs", "Catalogs exclus volontairement (tests, bacs à sable)"],
@@ -543,7 +545,7 @@ add_table(
 add_note(
     doc,
     "à exécuter avec un compte admin du metastore, qui voit tous les objets. Toujours renseigner "
-    "backup_root : sans lui, le rapport ne peut pas déterminer la version déployée et applique par "
+    "backup_root ou meta_root : sans eux, le rapport ne peut pas déterminer la version déployée et applique par "
     "prudence les règles de la v4.1, qui classent à tort volumes, fonctions et pipelines en « non couvert ».",
 )
 
@@ -553,6 +555,33 @@ doc.add_paragraph(
     "mois à 06:00 UTC (après le snapshot mensuel). Le job s'exécute avec l'identité qui déploie le "
     "bundle, qui doit être admin du metastore, et écrit un rapport daté dans le dossier "
     "coverage_output_dir (par défaut /Workspace/Shared/dr-backup-rapports)."
+)
+
+add_heading(doc, "Produire le rapport sans accès au stockage du backup", 3)
+
+doc.add_paragraph(
+    "Si un même compte ne peut pas à la fois voir tout le catalogue et lire le stockage du backup, renseigner "
+    "la variable meta_root (§4.2) : un emplacement distinct de backup_root, couvert par sa propre External "
+    "Location. À la fin de chaque daily, l'orchestrateur y écrit coverage_inventory.json, résumé de ce que le "
+    "backup contient (statut de chaque table, noms des objets dont la définition est exportée, jobs, "
+    "pipelines, objets du workspace), sans données ni définitions. Le rapport lit alors uniquement ce fichier."
+)
+
+add_table(
+    doc,
+    ["Compte", "Droits sur l'External Location de meta_root", "Droits sur celle de backup_root"],
+    [
+        ["Compte de backup (daily)", "READ FILES, WRITE FILES", "READ FILES, WRITE FILES (inchangé)"],
+        ["Compte qui produit le rapport", "READ FILES", "Aucun"],
+    ],
+    col_widths=[4.5, 6, 5.5],
+)
+
+doc.add_paragraph(
+    "L'inventaire est réécrit à chaque daily : le rapport s'appuie sur le dernier backup terminé. Si l'étape "
+    "coverage_inventory du daily échoue, le run passe en « degraded » et l'inventaire précédent reste en place ; "
+    "le rapport signale un inventaire de plus de 2 jours. Si l'inventaire est illisible, le rapport le signale "
+    "et s'en tient au calcul des droits."
 )
 
 add_heading(doc, "Lire le rapport", 3)
@@ -686,7 +715,10 @@ add_code(
     "notebooks/                pipeline de backup et de restauration\n"
     "lib/                      modules partages (DDL volumes/fonctions, diff, rapport, templates)\n"
     "scripts/                  utilitaires de restauration hors Databricks\n"
-    "docs/                     guide de deploiement, runbook de restauration, notes de version",
+    "docs/                     guide de deploiement, runbook de restauration, notes de version\n"
+    "tests/                    tests unitaires et simulations (hors Databricks)\n"
+    "requirements-dev.txt      dependances des tests (pytest)\n"
+    "pyproject.toml            configuration de pytest",
 )
 
 add_warning(
@@ -698,6 +730,28 @@ add_warning(
     "volumes, et le backup "
     "des définitions de volumes et fonctions est sauté (avertissement dans la sortie de "
     "01_uc_metadata).",
+)
+
+add_heading(doc, "Rejouer les tests", 3)
+
+doc.add_paragraph(
+    "Les tests vérifient les règles du backup, de la restauration et du rapport de couverture. Ils s'exécutent "
+    "sur un poste avec Python 3.10 ou plus, sans connexion à Databricks, depuis le dossier DR_Backup :"
+)
+
+add_code(
+    doc,
+    "pip install -r requirements-dev.txt\n"
+    "python -m pytest\n"
+    "python tests/simulation/sim_01.py\n"
+    "python tests/simulation/sim_05.py\n"
+    "python tests/simulation/sim_diag03.py",
+)
+
+doc.add_paragraph(
+    "pytest doit terminer sans échec ; chaque simulation exécute un notebook entier contre un faux Spark et "
+    "une fausse API, et affiche des lignes [SIM OK]. Le dossier tests/ n'est pas nécessaire au fonctionnement "
+    "des jobs."
 )
 
 add_heading(doc, "4.2 Adapter databricks.yml", 2)
@@ -713,6 +767,8 @@ add_table(
     [
         ["backup_root (dans chaque cible)", "abfss://<container>@<compte>.dfs.core.windows.net/backup — les cibles "
                                            "redéfinissent cette variable : la renseigner sous targets.<cible>.variables"],
+        ["meta_root", "Facultatif : abfss://<container>@<compte>.dfs.core.windows.net/meta — emplacement distinct de "
+                      "backup_root où le daily écrit l'inventaire lu par le rapport de couverture (§3.4). Vide = non utilisé"],
         ["notification_email", "Adresse destinataire des alertes d'échec"],
         ["workspace.host (par cible)", "URL du workspace Databricks"],
         ["backup_principal", "Groupe ou service principal du backup (job dr-backup-grants-sync, §8) : "
