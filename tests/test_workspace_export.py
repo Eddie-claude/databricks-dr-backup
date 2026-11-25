@@ -244,3 +244,39 @@ def test_api_size_limit_refusal_is_recognized():
 ])
 def test_other_failures_are_not_size_limits(status, body):
     assert not is_too_large_export(status, body)
+
+
+# ── Retours datalab du 25.11 : autres refus de l'API d'export ────────────
+
+from lib.workspace_export import is_gone_export, job_file_name, needs_source_export
+
+NOTEBOOK_TOO_LARGE = ('{"error_code":"BAD_REQUEST","message":"The notebook at \\"/Users/u@x.ch/.conversations/c\\" has '
+                      'exceeded the memory limit. Try clearing cell outputs or removing visualizations to reduce the '
+                      'size.\n\n(Notebook size exceeded the byte limit: 10563074 > 10485760 bytes.)"}')
+GONE = '{"error_code":"RESOURCE_DOES_NOT_EXIST","message":"Path (/Users/x/src/README.md) doesn\'t exist."}'
+BAD_JUPYTER = ('{"error_code":"INVALID_PARAMETER_VALUE","message":"The Jupyter file may not be a valid notebook '
+               'or may be an unsupported version."}')
+
+
+def test_notebook_over_10_mb_is_a_size_limit_too():
+    assert is_too_large_export(400, NOTEBOOK_TOO_LARGE)
+
+
+def test_object_deleted_during_the_backup_is_recognized():
+    assert is_gone_export(404, GONE)
+    assert not is_gone_export(404, "<html>Not Found</html>")      # 404 d'un proxy : vraie erreur
+    assert not is_gone_export(400, GONE)
+
+
+def test_invalid_jupyter_notebook_is_retried_as_source():
+    assert needs_source_export(400, BAD_JUPYTER)
+    assert not needs_source_export(400, TOO_LARGE) and not needs_source_export(404, BAD_JUPYTER)
+
+
+def test_job_file_name_is_safe_and_bounded():
+    assert job_file_name(7, "Mon job (prod) / v2") == "7_Mon_job__prod____v2.json"
+    long_name = "Deploy_Notebooks_-_" + "_".join(f"edp_gm360_table{i}" for i in range(40))
+    name = job_file_name(10466902716103, long_name)
+    assert name.startswith("10466902716103_Deploy_Notebooks_-_edp_gm360_table0") and name.endswith(".json")
+    assert len(name) <= 120                                        # cas client : « The request URI is invalid »
+    assert job_file_name(8, None) == "8_8.json"

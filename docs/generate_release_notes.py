@@ -123,6 +123,12 @@ add_table(
          "Fichiers du workspace trop gros pour l'API d'export : signalés sans dégrader le daily (§2.34)"],
         ["Une étape coverage_inventory dans le daily et un fichier coverage_inventory.json dans meta_root, si la variable est renseignée",
          "Le rapport de couverture se produit sans accès au stockage du backup (§2.35)"],
+        ["L'étape workspace_config en erreur affiche un message court dans le rapport du daily",
+         "Nombre d'objets non sauvegardés par type, au lieu d'une pile Java (§2.37)"],
+        ["Une cause « … sans message — origine : … » pour une table en erreur au clone",
+         "Premières lignes de la pile quand Spark ne donne aucun message (§2.37)"],
+        ["Des lignes « Supprimé pendant le backup, non exporté » dans 05_workspace_config",
+         "Objet effacé entre son inventaire et son export : plus compté en erreur (§2.37)"],
         ["Un dossier tests/ dans la livraison",
          "Tests unitaires et simulations rejouables sur un poste, sans Databricks (§2.36)"],
         ["Le rapport de couverture passe en vert les vues, volumes, fonctions, jobs, pipelines présents dans le backup",
@@ -606,6 +612,42 @@ doc.add_paragraph(
     "La livraison contient désormais le dossier tests/ (tests unitaires des règles et simulations de bout en "
     "bout de 01_uc_metadata, 05_workspace_config et diag_03_backup_coverage), avec requirements-dev.txt et "
     "pyproject.toml. Ils se rejouent sur un poste, sans Databricks : voir le guide de déploiement, §4.1."
+)
+
+add_heading(doc, "2.37 Export du workspace et clone : retours du daily du 25.11", 2)
+
+doc.add_paragraph(
+    "Le daily du 25.11 en datalab a exporté 74 420 objets du workspace et s'est terminé « degraded » pour "
+    "76 objets comptés en erreur. Aucun n'était une panne du backup ; chaque cas est désormais traité."
+)
+add_table(
+    doc,
+    ["Constat", "Cause", "Correction"],
+    [
+        ["Notebook refusé : « exceeded the memory limit … 10563074 > 10485760 bytes »",
+         "L'API d'export refuse un notebook de plus de 10 Mo, sorties de cellules comprises (cas : conversation "
+         "de l'assistant sous .conversations)",
+         "Signalé « non exportable », comme un fichier de plus de 50 Mo (§2.34) : sortie de 05, manifest, "
+         "rapport de couverture. Non sauvegardé : vider les sorties du notebook"],
+        ["Fichier refusé : HTTP 404 RESOURCE_DOES_NOT_EXIST",
+         "Objet supprimé entre l'inventaire du workspace et son export (l'export dure plus de deux heures)",
+         "Ligne [INFO] « Supprimé pendant le backup », compteur objects_gone : ce n'est plus une erreur"],
+        ["Notebook refusé : « The Jupyter file may not be a valid notebook »",
+         "L'export au format d'origine (Jupyter) échoue pour ce notebook",
+         "Second essai au format SOURCE : le code du notebook est sauvegardé et restaurable"],
+        ["67 jobs : « The request URI is invalid » à l'écriture du fichier du job",
+         "Nom de fichier construit avec le nom complet du job, trop long pour le stockage",
+         "Nom borné à 80 caractères après l'identifiant. jobs_all.json, utilisé par la restauration, "
+         "contenait déjà tous les jobs"],
+        ["Rapport du daily : une pile Java dans la colonne Erreur de workspace_config",
+         "L'erreur de 05 n'était pas transmise à l'orchestrateur, qui n'affichait que « Workload failed »",
+         "05 rend son résumé avec le message d'erreur ; l'orchestrateur l'affiche, sans pile Java"],
+        ["Clone : « IllegalArgumentException sans message » sur deux tables",
+         "Spark lève une exception sans texte",
+         "Le message est complété par les premières lignes de la pile (« origine : … »), qui situent l'erreur. "
+         "La cause elle-même reste à lire au prochain run"],
+    ],
+    col_widths=[5, 5, 6],
 )
 
 doc.add_page_break()

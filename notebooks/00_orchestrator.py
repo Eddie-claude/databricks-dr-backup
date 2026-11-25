@@ -71,6 +71,14 @@ print(f"[INFO] backup_date={backup_date} | backup_root={backup_root} | retain_da
 steps = []
 global_status = "success"
 
+import sys
+sys.path.insert(0, lib_path)
+try:
+    from steps import step_error_text as _step_error_text
+except Exception:                      # lib/ indisponible : message brut, borné
+    def _step_error_text(error, limit: int = 1000) -> str:
+        return " ".join(str(error or "").split())[:limit] or "erreur sans message"
+
 # COMMAND ----------
 # DBTITLE 1, Helper run_step
 
@@ -84,17 +92,28 @@ def run_step(name, notebook_path, params, critical=False):
     try:
         result = dbutils.notebook.run(notebook_path, timeout_seconds=28800, arguments=params)
         duration = int(time.time() - start)
-        steps.append({"name": name, "status": "success", "duration_s": duration})
-        print(f"[OK] {name} ({duration}s)")
-        return json.loads(result) if result and result.startswith("{") else {}
+        result = json.loads(result) if result and result.startswith("{") else {}
     except Exception as e:
         duration = int(time.time() - start)
-        steps.append({"name": name, "status": "error", "duration_s": duration, "error": str(e)})
+        steps.append({"name": name, "status": "error", "duration_s": duration, "error": _step_error_text(e)})
         global_status = "degraded"
         print(f"[ERROR] {name}: {e}")
         if critical:
             raise RuntimeError(f"Étape critique '{name}' échouée — pipeline interrompu: {e}")
         return {}
+    # Étape terminée mais incomplète : le notebook rend son résumé avec « step_error », message
+    # lisible dans le rapport (une exception n'y laisserait qu'une pile Java)
+    if result.get("step_error"):
+        steps.append({"name": name, "status": "error", "duration_s": duration,
+                      "error": _step_error_text(result["step_error"])})
+        global_status = "degraded"
+        print(f"[ERROR] {name}: {result['step_error']}")
+        if critical:
+            raise RuntimeError(f"Étape critique '{name}' échouée — pipeline interrompu: {result['step_error']}")
+        return result
+    steps.append({"name": name, "status": "success", "duration_s": duration})
+    print(f"[OK] {name} ({duration}s)")
+    return result
 
 # COMMAND ----------
 # DBTITLE 1, Étape 1 — UC Metadata (critique)

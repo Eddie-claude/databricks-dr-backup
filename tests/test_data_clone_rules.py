@@ -94,3 +94,26 @@ def test_previous_copy_is_archived_outside_the_restore_tree():
     # Sous incremental/_reclone_archive : ignoré par 07 (dossiers « _ »), historique conservé
     assert reclone_archive_path("abfss://c@a/backup", "2026-10-06", "cat.sch.tbl") == \
         "abfss://c@a/backup/incremental/_reclone_archive/2026-10-06/cat/sch/tbl"
+
+
+# ── Exception sans message : origine dans la pile JVM (retour datalab du 25.11) ──
+
+def test_empty_message_falls_back_to_the_jvm_stack_origin():
+    # « IllegalArgumentException sans message » ne disait pas d'où venait l'erreur
+    class IllegalArgumentException(Exception):
+        def __str__(self):
+            return ("\n\nJVM stacktrace:\njava.lang.IllegalArgumentException\n"
+                    "\tat com.databricks.sql.transaction.tahoe.DeltaLog.forTable(DeltaLog.scala:812)\n"
+                    "\tat com.databricks.sql.CloneTableCommand.run(CloneTableCommand.scala:95)\n"
+                    + "\tat org.apache.spark.X.y(X.scala:1)\n" * 50)
+    msg = short(IllegalArgumentException())
+    assert msg.startswith("IllegalArgumentException sans message — origine : java.lang.IllegalArgumentException")
+    assert "DeltaLog.forTable(DeltaLog.scala:812)" in msg and "CloneTableCommand.run" in msg
+    assert len(msg) < 700
+
+
+def test_empty_message_uses_the_exception_stack_attribute_when_str_is_empty():
+    class IllegalArgumentException(Exception):
+        def getStackTrace(self):
+            return "java.lang.IllegalArgumentException\n\tat a.B.c(B.scala:1)\n\tat d.E.f(E.scala:2)"
+    assert "a.B.c(B.scala:1)" in short(IllegalArgumentException())

@@ -78,7 +78,8 @@ headers = {"Authorization": f"Bearer {token}"}
 
 import sys
 sys.path.insert(0, dbutils.widgets.get("lib_path"))
-from workspace_export import call_with_retry, export_error, is_too_large_export, list_all_jobs, split_by_bytes
+from workspace_export import (call_with_retry, export_error, is_gone_export, is_too_large_export, job_file_name,
+                              list_all_jobs, needs_source_export, split_by_bytes)
 
 # >>> REGLES WORKSPACE
 def is_excluded(path: str, exclude_paths: list, exclude_names: set) -> bool:
@@ -226,9 +227,12 @@ print(f"[OK] {len(repos_acls)} repos sauvegardés")
 nb_ok    = 0
 nb_error = 0
 files_ok = 0
-# Objets de plus de 50 Mo refusés par l'API d'export : limite de la plateforme, signalés (sortie,
-# manifest, rapport de couverture) sans faire échouer le notebook ni dégrader le daily
+# Objets trop volumineux pour l'API d'export (fichier de plus de 50 Mo, notebook de plus de 10 Mo) :
+# limite de la plateforme, signalés (sortie, manifest, rapport de couverture) sans faire échouer le
+# notebook ni dégrader le daily
 not_exportable = []
+# Objets listés puis supprimés avant leur export : plus rien à sauvegarder, ce n'est pas une erreur
+gone = []
 EXPORT_TYPES = {"NOTEBOOK", "FILE", "DASHBOARD"}
 BATCH_SIZE   = 500   # objets exportés par vague : borne la mémoire du driver
 # Octets par écriture parquet : une écriture de données locales tient dans une seule tâche Spark,
@@ -249,7 +253,12 @@ def export_object(obj: dict):
     path = obj.get("path", "")
     try:
         r = _get(f"{host}/api/2.0/workspace/export", params={"path": path, "format": "AUTO"}, timeout=60)
+        if not r.ok and needs_source_export(r.status_code, r.text):
+            # Notebook que l'export AUTO ne sait pas rendre en Jupyter : son code source suffit à le restaurer
+            r = _get(f"{host}/api/2.0/workspace/export", params={"path": path, "format": "SOURCE"}, timeout=60)
         if not r.ok:
+            if is_gone_export(r.status_code, r.text):
+                return None, None, {"path": path, "gone": True}
             if is_too_large_export(r.status_code, r.text):
                 return None, None, {"path": path, "object_type": obj.get("object_type"),
                                     "reason": export_error(path, r.status_code, r.text).split(": ", 1)[1]}
@@ -276,9 +285,13 @@ if export_notebooks:
             if err:
                 nb_error += 1
                 print(f"  [WARN] Export échoué {err}")
-            if too_large:
+            if too_large and too_large.get("gone"):
+                gone.append(too_large["path"])
+                print(f"  [INFO] Supprimé pendant le backup, non exporté : {too_large['path']}")
+            elif too_large:
                 not_exportable.append(too_large)
-                print(f"  [WARN] Non exportable (plus de 50 Mo, limite de l'API d'export) : {too_large['path']}")
+                print(f"  [WARN] Non exportable (trop volumineux pour l'API d'export : 50 Mo par fichier, "
+                      f"10 Mo par notebook) : {too_large['path']}")
         for group in split_by_bytes(rows, size=lambda row: row[4], max_bytes=WRITE_MAX_BYTES):
             try:
                 spark.createDataFrame(group, OBJECT_SCHEMA).coalesce(1).write.mode("append").parquet(objects_path)
@@ -303,7 +316,8 @@ if export_notebooks:
         "unreadable_dirs": unreadable_dirs, "objects": manifest_entries, "not_exportable": not_exportable,
     }))
     print(f"[OK] Exportés : {nb_ok} notebook(s), {files_ok} fichier(s)/dashboard(s), {nb_error} erreur(s)"
-          + (f", {len(not_exportable)} non exportable(s) (plus de 50 Mo)" if not_exportable else ""))
+          + (f", {len(not_exportable)} non exportable(s) (trop volumineux)" if not_exportable else "")
+          + (f", {len(gone)} supprimé(s) pendant le backup" if gone else ""))
 else:
     print("[INFO] Export notebooks désactivé (export_notebooks=false)")
 
@@ -332,9 +346,9 @@ if export_jobs:
         # Fichier individuel par job
         for job in all_jobs:
             job_id   = job.get("job_id", "unknown")
-            job_name = re.sub(r"[^\w\-]", "_", job.get("settings", {}).get("name", str(job_id)))
             try:
-                _uc_put(f"{output_base}/jobs/{job_id}_{job_name}.json",
+                # Nom borné : un nom de job très long donnait un chemin refusé par le stockage
+                _uc_put(f"{output_base}/jobs/{job_file_name(job_id, job.get('settings', {}).get('name'))}",
                         json.dumps(job, indent=2))
                 jobs_ok += 1
             except Exception as e:
@@ -410,6 +424,7 @@ summary = {
     "files_ok":             files_ok,
     "notebooks_error":      nb_error,
     "files_too_large":      len(not_exportable),
+    "objects_gone":         len(gone),
     "unreadable_dirs":      len(unreadable_dirs),
     "jobs_ok":              jobs_ok,
     "jobs_error":           jobs_error,
@@ -436,7 +451,11 @@ print(f"""
 
 n_failed = nb_error + jobs_error + pipelines_error
 if n_failed:
-    raise RuntimeError(f"{n_failed} objet(s) non sauvegardé(s) malgré les réessais (détail ci-dessus) "
-                       f"— backup du workspace incomplet : {json.dumps(summary)}")
+    # L'orchestrateur lit « step_error » : l'étape est en erreur avec ce message, lisible dans le rapport
+    # du daily. Une exception n'y laissait qu'une pile Java (« Workload failed, see run output »).
+    summary["step_error"] = (f"{n_failed} objet(s) non sauvegardé(s) malgré les réessais — backup du workspace "
+                             f"incomplet : {nb_error} notebook(s)/fichier(s), {jobs_error} job(s), "
+                             f"{pipelines_error} pipeline(s). Détail dans la sortie de 05_workspace_config.")
+    print(f"[ERROR] {summary['step_error']}")
 
 dbutils.notebook.exit(json.dumps(summary))

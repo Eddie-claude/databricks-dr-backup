@@ -92,6 +92,11 @@ KeyIT dev (run en succès, rapport HTML + Excel écrit).
   workspace — ni données ni DDL) et `diag_03` lit uniquement ce fichier. Mêmes verdicts qu'en lisant le backup.
   Validé sur KeyIT dev le 2026-11-17 : daily en succès, rapport produit depuis l'inventaire seul identique
   (72 objets) à celui produit depuis le backup.
+- **Retours du daily du 25.11 en datalab** (§ 2.37) : notebook de plus de 10 Mo signalé « non exportable » ;
+  objet supprimé pendant l'export ignoré ; notebook Jupyter invalide exporté en SOURCE ; nom du fichier d'un
+  job borné (67 écritures refusées) ; message lisible pour l'étape `workspace_config` dans le rapport du
+  daily ; origine d'une erreur de clone « sans message ».
+  Validé sur KeyIT dev le 2026-11-25 (daily en succès, fichier d'un job au nom de 331 caractères écrit).
 - **Tests livrés** (§ 2.36) : `tests/`, `requirements-dev.txt`, `pyproject.toml` dans la livraison.
 
 ## Contrôle des tables protégées (`diag_04_protected_tables`)

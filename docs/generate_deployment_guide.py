@@ -143,7 +143,7 @@ bullet(doc, "Les catalogs fédérés (Lakehouse Federation) et Delta Sharing : l
             "source ou chez le fournisseur, leur définition (connexion, partage) est à gérer en IaC")
 bullet(doc, "Les données hors Unity Catalog (DBFS racine, montages legacy)")
 bullet(doc, "Les fichiers des volumes externes : ils restent sur leur stockage d'origine, dont la protection relève de sa configuration Azure")
-bullet(doc, "Les fichiers du workspace de plus de 50 Mo (limite de l'API d'export) : signalés « non exportables » "
+bullet(doc, "Les fichiers du workspace de plus de 50 Mo et les notebooks de plus de 10 Mo, sorties comprises (limites de l'API d'export) : signalés « non exportables » "
             "par 05_workspace_config et dans le rapport de couverture ; à placer dans un volume pour être sauvegardés")
 bullet(doc, "Les volumes techniques nommés <uuid>_checkpoints (état de streaming d'un traitement) : sans valeur de "
             "restauration, le traitement reconstruit son état au redémarrage ; classés « Exclu » dans le rapport de couverture")

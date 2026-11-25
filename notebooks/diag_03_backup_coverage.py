@@ -1066,10 +1066,11 @@ if exported or last_status_by_table:
                         f"{e(', '.join(backup_files_unread))}." if backup_files_unread else ""))
 if ws_not_exportable:
     _shown = ", ".join(f"<code>{e(o.get('path', ''))}</code>" for o in ws_not_exportable[:20])
-    attention.append(f"<b>{len(ws_not_exportable)}</b> fichier(s) du workspace de plus de 50 Mo, refusé(s) par "
-                     f"l'API d'export, ne sont pas sauvegardés : {_shown}"
+    attention.append(f"<b>{len(ws_not_exportable)}</b> objet(s) du workspace trop volumineux pour l'API d'export "
+                     f"(fichier de plus de 50 Mo, notebook de plus de 10 Mo) ne sont pas sauvegardés : {_shown}"
                      + (" …" if len(ws_not_exportable) > 20 else "")
-                     + ". Les déplacer vers un volume (sauvegardé) ou les reconstituer depuis leur source.")
+                     + ". Fichiers : les déplacer vers un volume (sauvegardé) ou les reconstituer depuis leur source. "
+                       "Notebooks : vider les sorties des cellules pour repasser sous la limite.")
 if not access_checked:
     attention.append("Les droits du compte de backup n'ont pas été vérifiés (paramètre <code>backup_principal</code> vide).")
 attention.append("Les permissions (GRANT) sont sauvegardées pour les catalogs, schémas et tables"

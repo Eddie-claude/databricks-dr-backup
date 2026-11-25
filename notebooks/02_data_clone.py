@@ -147,7 +147,28 @@ def _short(e) -> str:
     Jamais vide : une exception sans message laissait une ligne « error » muette dans le rapport
     (cas client : table sans droits en erreur avec une cause vide)."""
     msg = " ".join(str(e).split("JVM stacktrace:")[0].split())[:2000]
-    return msg or f"{type(e).__name__} sans message"
+    if msg:
+        return msg
+    origin = _stack_origin(e)
+    return f"{type(e).__name__} sans message" + (f" — origine : {origin}" if origin else "")
+
+
+def _stack_origin(e, frames: int = 4) -> str:
+    """Premières lignes de la pile JVM d'une exception sans message : seul indice de sa cause
+    (cas client : « IllegalArgumentException sans message » sur deux tables au DEEP CLONE)."""
+    candidates = [str(e).split("JVM stacktrace:", 1)[1] if "JVM stacktrace:" in str(e) else ""]
+    for attr in ("getStackTrace", "_stackTrace", "stackTrace", "java_exception", "__cause__"):
+        try:
+            value = getattr(e, attr, None)
+            value = value() if callable(value) else value
+            candidates.append(str(value) if value else "")
+        except Exception:
+            pass
+    for text in candidates:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return " | ".join(lines[:frames + 1])[:500]
+    return ""
 
 
 NON_CLONABLE_REASON = ("non clonable : données NON sauvegardées (format non Delta, filtre de lignes "

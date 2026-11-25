@@ -22,7 +22,7 @@ TREE = {"/": [("/Users", "DIRECTORY"), ("/Shared", "DIRECTORY"), ("/Repos", "DIR
         "/Shared": [("/Shared/f.sh", "FILE")]}
 
 
-def run(admin: bool, tree=None, contents=None, max_task_bytes=None, write_max_bytes=None):
+def run(admin: bool, tree=None, contents=None, max_task_bytes=None, write_max_bytes=None, job_name="j"):
     listed, tree, contents = [], tree or TREE, contents or {}
 
     def api(path, params):
@@ -34,6 +34,8 @@ def run(admin: bool, tree=None, contents=None, max_task_bytes=None, write_max_by
                                      for i, (p, t) in enumerate(tree.get(params["path"], []))]}
         if path == "/api/2.0/workspace/export":
             c = contents.get(params["path"], b"print(1)")
+            if callable(c):                                           # réponse selon le format demandé
+                c = c(params)
             if isinstance(c, tuple):                                  # (statut, corps d'erreur)
                 return c
             return 200, {"content": base64.b64encode(c).decode(), "file_type": "py"}
@@ -50,7 +52,7 @@ def run(admin: bool, tree=None, contents=None, max_task_bytes=None, write_max_by
         if path == "/api/2.1/jobs/list":
             return 200, {"jobs": [{"job_id": 7, "settings": {"name": "j"}}]} if admin else {}
         if path == "/api/2.1/jobs/get":
-            return 200, {"job_id": 7, "settings": {"name": "j", "tasks": []}}
+            return 200, {"job_id": 7, "settings": {"name": job_name, "tasks": []}}
         if path == "/api/2.0/pipelines":
             return 200, {"statuses": [{"pipeline_id": "p1", "name": "etl"}]} if admin else {}
         if path == "/api/2.0/pipelines/p1":
@@ -87,6 +89,7 @@ summary, log, listed, files = run(admin=True)
 assert "[OK] Compte du job admin du workspace" in log and "Aucun repo listé" not in log
 assert summary["repos_count"] == 2, summary                       # deux pages de repos
 assert summary["pipelines_ok"] == 1 and summary["jobs_ok"] == 1 and summary["notebooks_ok"] == 1
+assert "step_error" not in summary
 manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
 assert manifest["exclude_names"] == [".db_internal", ".ide"]
 assert {o["path"] for o in manifest["objects"]} == {"/Users/u@x.ch/nb", "/Shared/f.sh"}
@@ -104,6 +107,7 @@ summary, log, listed, files = run(admin=True, tree=BIG_TREE, contents=contents,
 writes = files[f"{ROOT}/2026-11-03/workspace/objects/writes"]
 assert writes == [80, 80, 40], writes                           # lots ≤ 100 octets, dans l'ordre
 assert summary["files_ok"] == 5 and summary["notebooks_error"] == 2, summary
+assert "2 objet(s) non sauvegardé(s)" in summary["step_error"]  # message lisible pour le rapport du daily
 assert "INVALID_PARAMETER_VALUE — cause précise" in log         # raison de l'API, pas le seul « HTTP 400 »
 assert "/Shared/huge.bin" in log and "spark.rpc.message.maxSize" in log
 assert summary["jobs_ok"] == 1 and summary["pipelines_ok"] == 1, summary   # 5.4 et 5.5 ont tourné
@@ -125,3 +129,35 @@ manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
 assert [o["path"] for o in manifest["not_exportable"]] == ["/Shared/Base_primes.csv"], manifest
 assert "52428800" in manifest["not_exportable"][0]["reason"]
 print("[SIM OK] 05 fichier > 50 Mo : signalé non exportable dans le manifest, sans échec du notebook")
+
+# Retours datalab du 25.11 : aucun de ces cas ne doit faire échouer 05
+D_TREE = {"/": [("/Shared", "DIRECTORY")],
+          "/Shared": [("/Shared/nb", "NOTEBOOK"), ("/Shared/conversation", "NOTEBOOK"), ("/Shared/README.md", "FILE"),
+                      ("/Shared/d_gm360_incident", "NOTEBOOK")]}
+nb_too_large = (400, {"error_code": "BAD_REQUEST",
+                      "message": "The notebook has exceeded the memory limit. (Notebook size exceeded the byte limit: 10563074 > 10485760 bytes.)"})
+gone = (404, {"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "Path (/Shared/README.md) doesn't exist."})
+
+
+def bad_jupyter(params):                    # refusé en AUTO, exporté en SOURCE
+    if params["format"] == "AUTO":
+        return 400, {"error_code": "INVALID_PARAMETER_VALUE",
+                     "message": "The Jupyter file may not be a valid notebook or may be an unsupported version."}
+    return b"# Databricks notebook source" + bytes([10]) + b"print(2)"
+
+
+LONG_JOB = "Deploy_Notebooks_-_" + "_".join(f"edp_gm360_table{i}" for i in range(40))
+summary, log, listed, files = run(admin=True, tree=D_TREE, job_name=LONG_JOB, contents={
+    "/Shared/conversation": nb_too_large, "/Shared/README.md": gone, "/Shared/d_gm360_incident": bad_jupyter})
+assert "step_error" not in summary and summary["notebooks_error"] == 0 and summary["jobs_error"] == 0, summary
+assert summary["notebooks_ok"] == 2 and summary["files_too_large"] == 1 and summary["objects_gone"] == 1, summary
+assert "Supprimé pendant le backup" in log and "/Shared/README.md" in log
+manifest = json.loads(files[f"{ROOT}/2026-11-03/workspace/manifest.json"])
+assert {o["path"] for o in manifest["objects"]} == {"/Shared/nb", "/Shared/d_gm360_incident"}
+assert [o["path"] for o in manifest["not_exportable"]] == ["/Shared/conversation"]
+rows = {r[0]: r for r in files[f"{ROOT}/2026-11-03/workspace/objects/rows"]}
+assert bytes(rows["/Shared/d_gm360_incident"][5]).startswith(b"# Databricks notebook source")
+job_files = [k.rsplit("/", 1)[1] for k in files if "/jobs/7_" in k]
+assert len(job_files) == 1 and len(job_files[0]) <= 120, job_files      # nom de fichier borné
+print("[SIM OK] 05 retours du 25.11 : notebook > 10 Mo non exportable, objet supprimé ignoré, "
+      "Jupyter invalide exporté en SOURCE, nom de job long borné")

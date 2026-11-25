@@ -118,3 +118,25 @@ def test_report_lists_steps_after_report_as_pending():
 def test_report_without_steps_adds_no_pending_step():
     html = generate_report(diff=_DIFF, stats={"total_tables": 2}, steps=[])
     assert "<td>retention</td>" not in html
+
+
+# ── Erreur d'une étape : message lisible (retour datalab du 25.11) ───────
+
+from lib.steps import step_error_text
+
+JAVA = ("An error occurred while calling o639.run. : com.databricks.WorkflowException: "
+        "com.databricks.NotebookExecutionException: FAILED: Workload failed, see run output for details "
+        "at com.databricks.workflow.WorkflowDriver.run(WorkflowDriver.scala:95) at "
+        "com.databricks.dbutils_v1.impl.NotebookUtilsImpl.run(NotebookUtilsImpl.scala:130) at java.base/jdk...")
+
+
+def test_step_error_drops_the_java_stack():
+    text = step_error_text(JAVA)
+    assert "WorkflowDriver.scala" not in text and "java.base" not in text
+    assert "Workload failed, see run output for details" in text
+
+
+def test_step_error_keeps_a_plain_message_and_is_bounded():
+    assert step_error_text("76 objet(s) non sauvegardé(s)") == "76 objet(s) non sauvegardé(s)"
+    assert len(step_error_text("x" * 5000)) <= 1000
+    assert step_error_text("") == "erreur sans message"

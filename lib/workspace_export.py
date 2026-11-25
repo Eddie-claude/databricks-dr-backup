@@ -168,8 +168,34 @@ def export_error(path: str, status: int, body: str) -> str:
         return f"{path}: HTTP {status} — {' '.join(str(body).split())[:200]}"
 
 
+_TOO_LARGE_MARKERS = ("exceeded max size",          # fichier de plus de 50 Mo
+                      "exceeded the byte limit",    # notebook de plus de 10 Mo (sorties de cellules comprises)
+                      "exceeded the memory limit")
+
+
 def is_too_large_export(status: int, body: str) -> bool:
-    """Refus de l'API d'export pour un objet de plus de 50 Mo (HTTP 400 « exceeded max size »).
+    """Refus de l'API d'export pour un objet trop volumineux : fichier de plus de 50 Mo (HTTP 400
+    « exceeded max size ») ou notebook de plus de 10 Mo (« exceeded the byte limit »).
     Limite de la plateforme, pas une panne du backup : l'objet est signalé « non exportable » sans
     faire échouer 05_workspace_config — sinon le daily resterait « degraded » tant qu'il existe."""
-    return status == 400 and "exceeded max size" in (body or "")
+    return status == 400 and any(m in (body or "") for m in _TOO_LARGE_MARKERS)
+
+
+def is_gone_export(status: int, body: str) -> bool:
+    """Objet listé puis supprimé avant son export (HTTP 404 RESOURCE_DOES_NOT_EXIST) : il n'existe
+    plus, il n'y a rien à sauvegarder. Un 404 sans ce code (proxy, URL) reste une erreur."""
+    return status == 404 and "RESOURCE_DOES_NOT_EXIST" in (body or "")
+
+
+def needs_source_export(status: int, body: str) -> bool:
+    """Notebook que l'export AUTO ne sait pas rendre en Jupyter (HTTP 400 « The Jupyter file may not
+    be a valid notebook ») : à réexporter au format SOURCE."""
+    return status == 400 and "may not be a valid notebook" in (body or "")
+
+
+def job_file_name(job_id, name, max_name: int = 80) -> str:
+    """Nom du fichier individuel d'un job : identifiant + nom assaini et borné. Un nom de job très
+    long donnait un chemin refusé par le stockage (« The request URI is invalid »)."""
+    import re
+    safe = re.sub(r"[^\w\-]", "_", str(name if name else job_id))[:max_name]
+    return f"{job_id}_{safe}.json"
